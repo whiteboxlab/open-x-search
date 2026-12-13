@@ -1,0 +1,549 @@
+"""Web & multi-engine search adapters: Tier 0 zero-key pool + Tier 1 free no-card API keys."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from typing import Any
+
+from .config import get_secret
+from .http_client import (
+    UA_BROWSER,
+    UA_CURL,
+    UA_PY,
+    http_request,
+    parse_mcp_sse_json,
+    sanitize_text,
+    try_extract_tweet_id,
+)
+from .models import SearchError, SearchItem
+
+KEENABLE_PUBLIC_URL = "https://api.keenable.ai/v1/search/public"
+EXA_MCP_URL = "https://mcp.exa.ai/mcp"
+YOU_MCP_URL = "https://api.you.com/mcp/free"
+TAVILY_API_URL = "https://api.tavily.com/search"
+FIRECRAWL_MCP_URL = "https://mcp.firecrawl.dev/v2/mcp"
+FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1/search"
+EXA_API_URL = "https://api.exa.ai/search"
+SERPER_API_URL = "https://google.serper.dev/search"
+LINKUP_API_URL = "https://api.linkup.so/v1/search"
+MONID_API_BASE = "https://api.monid.ai"
+
+
+def _make_item(source: str, title: str, url: str, snippet: str = "", published: str = "") -> SearchItem:
+    clean_url = (url or "").strip()
+    parsed_x = try_extract_tweet_id(clean_url)
+    if parsed_x:
+        handle, tid = parsed_x
+        return SearchItem(
+            title=sanitize_text(title),
+            url=f"https://x.com/{handle or 'i'}/status/{tid}",
+            snippet=sanitize_text(snippet)[:420],
+            source=source,
+            sources=[source],
+            published=sanitize_text(published),
+            kind="x",
+            tweet_id=tid,
+            author=handle or "",
+        )
+    return SearchItem(
+        title=sanitize_text(title),
+        url=clean_url,
+        snippet=sanitize_text(snippet)[:420],
+        source=source,
+        sources=[source],
+        published=sanitize_text(published),
+        kind="web",
+    )
+
+
+# ==================== TIER 0: ZERO-KEY CHANNELS ====================
+
+
+def search_keenable(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """Official keyless public JSON search API (no HTML scraping)."""
+    body = json.dumps({"query": query, "max_results": max(1, min(limit, 20))}).encode("utf-8")
+    _, _, raw = req_fn(
+        KEENABLE_PUBLIC_URL,
+        method="POST",
+        body=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Keenable-Title": "open-x-search",
+            "User-Agent": UA_PY,
+            "Accept": "application/json",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or []
+    out: list[SearchItem] = []
+    for r in rows[:limit]:
+        if not isinstance(r, dict) or not r.get("url"):
+            continue
+        out.append(
+            _make_item(
+                "keenable",
+                r.get("title") or "",
+                r.get("url") or "",
+                r.get("snippet") or r.get("description") or "",
+            )
+        )
+    return out
+
+
+def search_exa_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 16.0) -> list[SearchItem]:
+    """Exa anonymous hosted MCP (web_search_exa)."""
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "web_search_exa", "arguments": {"query": query, "numResults": max(1, min(limit, 20))}},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        EXA_MCP_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res_obj = obj.get("result") or {}
+    content = res_obj.get("content") or []
+    if res_obj.get("isError"):
+        msg = " ".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+        code = 429 if "rate" in msg.lower() else 503
+        raise SearchError(msg or "Exa MCP error", code=code)
+    out: list[SearchItem] = []
+    for item in content:
+        txt = item.get("text") if isinstance(item, dict) else ""
+        if not txt:
+            continue
+        for blk in re.split(r"\n(?=Title:\s)", txt):
+            tm = re.search(r"^Title:\s*(.+)$", blk, re.M)
+            um = re.search(r"^URL:\s*(\S+)$", blk, re.M)
+            dm = re.search(r"^Published Date:\s*(.+)$", blk, re.M)
+            txm = re.search(r"^Text:\s*([\s\S]+)$", blk, re.M)
+            if um:
+                out.append(
+                    _make_item(
+                        "exa_free",
+                        tm.group(1).strip() if tm else "",
+                        um.group(1).strip(),
+                        (txm.group(1).strip() if txm else "")[:400],
+                        dm.group(1).strip() if dm else "",
+                    )
+                )
+    return out[:limit]
+
+
+def search_bing_rss(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+    """Bing RSS search endpoint — zero captcha, fast, EN/CN + site:x.com."""
+    url = f"https://www.bing.com/search?format=rss&q={urllib.parse.quote(query)}"
+    _, _, raw = req_fn(url, headers={"User-Agent": UA_BROWSER, "Accept": "application/rss+xml, application/xml"}, timeout=timeout)
+    text = raw.decode("utf-8", "replace")
+    if "<item>" not in text:
+        return []
+    root = ET.fromstring(text)
+    out: list[SearchItem] = []
+    for elem in root.findall(".//item")[:limit]:
+        title = elem.findtext("title") or ""
+        link = (elem.findtext("link") or "").strip()
+        desc = elem.findtext("description") or ""
+        pub = elem.findtext("pubDate") or ""
+        if link:
+            out.append(_make_item("bing_rss", title, link, desc, pub))
+    return out
+
+
+def search_ddg_lite(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+    """DuckDuckGo Lite POST endpoint (bypasses html.duckduckgo.com captcha)."""
+    body = urllib.parse.urlencode({"q": query}).encode("utf-8")
+    _, _, raw = req_fn(
+        "https://lite.duckduckgo.com/lite/",
+        method="POST",
+        body=body,
+        headers={
+            "User-Agent": UA_BROWSER,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        },
+        timeout=timeout,
+    )
+    html_str = raw.decode("utf-8", "replace")
+    if "anomaly" in html_str.lower() or "captcha" in html_str.lower():
+        raise SearchError("DDG Lite triggered bot challenge", code=429)
+    # Extract result-link anchors and adjacent result-snippet cells
+    anchors = re.findall(r'<a[^>]+class="[^"]*result-link[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>', html_str, re.I)
+    snippets = re.findall(r'class="[^"]*result-snippet[^"]*"[^>]*>([\s\S]*?)</td>', html_str, re.I)
+    out: list[SearchItem] = []
+    for idx, (href, raw_title) in enumerate(anchors[:limit]):
+        link = sanitize_text(href).strip()
+        # Unwrap DDG /l/?uddg= redirect if present
+        if "uddg=" in link:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
+            if qs.get("uddg"):
+                link = qs["uddg"][0]
+        if link.startswith("//"):
+            link = "https:" + link
+        if not link.startswith("http"):
+            continue
+        title = re.sub(r"<[^>]+>", "", raw_title).strip()
+        snip = re.sub(r"<[^>]+>", "", snippets[idx]).strip() if idx < len(snippets) else ""
+        out.append(_make_item("ddg_lite", title, link, snip))
+    return out
+
+
+def search_you_free(
+    query: str,
+    *,
+    limit: int = 10,
+    freshness: str | None = None,
+    req_fn=http_request,
+    timeout: float = 15.0,
+) -> list[SearchItem]:
+    """You.com keyless MCP (auto-cools down on shared IP rate limits, recovers automatically)."""
+    args: dict[str, Any] = {"query": query, "count": max(1, min(limit, 30))}
+    if freshness in ("day", "week", "month", "year"):
+        args["freshness"] = freshness
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "you-search", "arguments": args},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        YOU_MCP_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res_obj = obj.get("result") or {}
+    content = res_obj.get("content") or []
+    if res_obj.get("isError"):
+        msg = " ".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+        code = 429 if "rate" in msg.lower() or "limit" in msg.lower() else 503
+        raise SearchError(msg or "You.com MCP error", code=code)
+    out: list[SearchItem] = []
+    for item in content:
+        txt = item.get("text") if isinstance(item, dict) else ""
+        if not txt:
+            continue
+        try:
+            parsed = json.loads(txt)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            web_hits = ((parsed.get("results") or {}).get("web")) or parsed.get("hits") or parsed.get("web") or []
+            for h in web_hits[:limit]:
+                if not isinstance(h, dict) or not h.get("url"):
+                    continue
+                snips = h.get("snippets") or []
+                snippet = " ".join(str(s) for s in snips if s) if isinstance(snips, list) else str(h.get("description") or "")
+                out.append(_make_item("you_free", h.get("title") or "", h["url"], snippet, h.get("page_age") or ""))
+    return out[:limit]
+
+
+def search_tavily_keyless(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """Tavily keyless mode (works great on clean residential IPs; enters cooldown automatically on 429)."""
+    body = json.dumps({"query": query, "max_results": max(1, min(limit, 15)), "search_depth": "basic"}).encode("utf-8")
+    _, _, raw = req_fn(
+        TAVILY_API_URL,
+        method="POST",
+        body=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Tavily-Access-Mode": "keyless",
+            "User-Agent": UA_PY,
+            "Accept": "application/json",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("tavily_keyless", r.get("title") or "", r.get("url") or "", r.get("content") or "", r.get("published_date") or "")
+        for r in (data.get("results") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
+
+
+def search_firecrawl_keyless(query: str, *, limit: int = 8, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
+    """Firecrawl keyless remote MCP (clean IP eligible; enters cooldown if IP refused)."""
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "firecrawl_search", "arguments": {"query": query, "limit": max(1, min(limit, 10))}},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        FIRECRAWL_MCP_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res_obj = obj.get("result") or {}
+    content = res_obj.get("content") or []
+    txt_all = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+    if res_obj.get("isError") or "anonymous keyless access is unavailable" in txt_all.lower() or "rate limit" in txt_all.lower():
+        raise SearchError(txt_all[:180] or "Firecrawl keyless unavailable", code=429)
+    out: list[SearchItem] = []
+    try:
+        parsed = json.loads(txt_all)
+        rows = parsed.get("data") or parsed.get("results") or (parsed if isinstance(parsed, list) else [])
+        for r in rows[:limit]:
+            if isinstance(r, dict) and r.get("url"):
+                out.append(_make_item("firecrawl_keyless", r.get("title") or "", r["url"], r.get("description") or r.get("markdown") or ""))
+    except json.JSONDecodeError:
+        pass
+    return out
+
+
+def search_searxng(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+    """Self-hosted or custom SEARXNG_URL JSON search."""
+    base = get_secret("SEARXNG_URL").rstrip("/")
+    if not base:
+        raise SearchError("SEARXNG_URL not configured.", code=401)
+    url = f"{base}/search?q={urllib.parse.quote(query)}&format=json"
+    _, _, raw = req_fn(url, headers={"User-Agent": UA_BROWSER, "Accept": "application/json"}, timeout=timeout)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("searxng", r.get("title") or "", r.get("url") or "", r.get("content") or "", r.get("publishedDate") or "")
+        for r in (data.get("results") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
+
+
+# ==================== TIER 1: FREE NO-CARD API KEY CHANNELS ====================
+
+
+def monid_run(
+    provider: str,
+    endpoint: str,
+    input_body: dict[str, Any],
+    *,
+    api_key: str | None = None,
+    req_fn=http_request,
+    timeout: float = 25.0,
+    max_poll: int = 8,
+    sleep_fn=time.sleep,
+) -> dict[str, Any]:
+    """Call Monid REST API directly (pure stdlib, no subprocess overhead)."""
+    key = (api_key if api_key is not None else get_secret("MONID_API_KEY")).strip()
+    if not key:
+        raise SearchError("MONID_API_KEY not configured.", code=401)
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": UA_PY,
+    }
+    payload = json.dumps({"provider": provider, "endpoint": endpoint, "input": input_body}).encode("utf-8")
+    _, _, raw = req_fn(f"{MONID_API_BASE}/v1/run", method="POST", body=payload, headers=headers, timeout=timeout, secrets=(key,))
+    data = json.loads(raw.decode("utf-8", "replace"))
+    status = str(data.get("status") or "").upper()
+    if status == "COMPLETED" or "output" in data:
+        return data.get("output") if isinstance(data.get("output"), dict) else data
+    run_id = data.get("id") or data.get("runId") or data.get("run_id")
+    if not run_id:
+        return data
+    for _ in range(max_poll):
+        sleep_fn(1.8)
+        _, _, praw = req_fn(f"{MONID_API_BASE}/v1/runs/{run_id}", headers=headers, timeout=timeout, secrets=(key,))
+        pdata = json.loads(praw.decode("utf-8", "replace"))
+        st = str(pdata.get("status") or "").upper()
+        if st == "COMPLETED":
+            return pdata.get("output") if isinstance(pdata.get("output"), dict) else pdata
+        if st in ("FAILED", "ERROR", "CANCELLED"):
+            raise SearchError(f"Monid run failed: {pdata.get('error') or st}", code=502)
+    raise SearchError("Monid run timed out while polling.", code=504)
+
+
+def search_monid_x_free(query: str, *, limit: int = 10, after_date: str | None = None, req_fn=http_request) -> list[SearchItem]:
+    """Monid sft /free/x/search ($0/call, 200/day free) — Google-indexed X posts with full metrics."""
+    # Strip X-only operators that cause sft/free/x/search to return 404
+    clean_q = re.sub(r"\b(?:lang|min_faves|min_retweets|since_time|until_time|since|until|site):\S+", "", query, flags=re.I)
+    clean_q = re.sub(r"-?filter:\S+", "", clean_q, flags=re.I)
+    clean_q = re.sub(r"\s+", " ", clean_q).strip() or query.strip()
+    if after_date and "after:" not in clean_q.lower():
+        clean_q = f"{clean_q} after:{after_date}"
+    out_data = monid_run("sft", "/free/x/search", {"query": clean_q[:300], "limit": max(1, min(limit, 10))}, req_fn=req_fn)
+    posts = out_data.get("posts") or []
+    items: list[SearchItem] = []
+    for p in posts[:limit]:
+        if not isinstance(p, dict) or not p.get("url"):
+            continue
+        a = p.get("author") or {}
+        handle = sanitize_text(a.get("handle") or "")
+        text = sanitize_text(p.get("text") or "")
+        items.append(
+            SearchItem(
+                title=f"@{handle}: {text[:80]}" if handle else text[:80],
+                url=str(p["url"]),
+                snippet=text,
+                source="monid_x_free",
+                sources=["monid_x_free"],
+                published=str(p.get("postedAt") or ""),
+                kind="x",
+                tweet_id=str(p.get("id") or ""),
+                author=handle,
+                author_name=sanitize_text(a.get("displayName") or ""),
+                likes=p.get("likes"),
+                retweets=p.get("reposts"),
+                replies=p.get("comments"),
+                views=p.get("views"),
+            )
+        )
+    return items
+
+
+def search_monid_tinyfish_free(query: str, *, limit: int = 10, req_fn=http_request) -> list[SearchItem]:
+    """Monid tinyfish /free/search ($0/call, 500/hour free live web search)."""
+    out_data = monid_run("tinyfish", "/free/search", {"query": query[:400]}, req_fn=req_fn)
+    rows = out_data.get("results") or out_data.get("data") or (out_data if isinstance(out_data, list) else [])
+    items: list[SearchItem] = []
+    for r in rows[:limit]:
+        if isinstance(r, dict) and r.get("url"):
+            items.append(
+                _make_item(
+                    "monid_tinyfish_free",
+                    r.get("title") or "",
+                    r["url"],
+                    r.get("snippet") or r.get("description") or r.get("content") or "",
+                    r.get("publishedDate") or r.get("date") or "",
+                )
+            )
+    return items
+
+
+def search_tavily_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
+    key = get_secret("TAVILY_API_KEY")
+    if not key:
+        raise SearchError("TAVILY_API_KEY not configured.", code=401)
+    body = json.dumps({"api_key": key, "query": query, "max_results": max(1, min(limit, 20)), "search_depth": "basic"}).encode("utf-8")
+    _, _, raw = req_fn(
+        TAVILY_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("tavily", r.get("title") or "", r.get("url") or "", r.get("content") or "", r.get("published_date") or "")
+        for r in (data.get("results") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
+
+
+def search_exa_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
+    key = get_secret("EXA_API_KEY")
+    if not key:
+        raise SearchError("EXA_API_KEY not configured.", code=401)
+    body = json.dumps({"query": query, "numResults": max(1, min(limit, 20)), "contents": {"highlights": True}}).encode("utf-8")
+    _, _, raw = req_fn(
+        EXA_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "x-api-key": key, "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    out: list[SearchItem] = []
+    for r in (data.get("results") or [])[:limit]:
+        if not isinstance(r, dict) or not r.get("url"):
+            continue
+        hl = r.get("highlights") or []
+        snip = " ".join(hl) if isinstance(hl, list) and hl else (r.get("text") or "")
+        out.append(_make_item("exa", r.get("title") or "", r["url"], snip, r.get("publishedDate") or ""))
+    return out
+
+
+def search_serper_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+    key = get_secret("SERPER_API_KEY")
+    if not key:
+        raise SearchError("SERPER_API_KEY not configured.", code=401)
+    body = json.dumps({"q": query, "num": max(1, min(limit, 20))}).encode("utf-8")
+    _, _, raw = req_fn(
+        SERPER_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "X-API-KEY": key, "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("serper", r.get("title") or "", r.get("link") or "", r.get("snippet") or "", r.get("date") or "")
+        for r in (data.get("organic") or [])[:limit]
+        if isinstance(r, dict) and r.get("link")
+    ]
+
+
+def search_firecrawl_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 18.0) -> list[SearchItem]:
+    key = get_secret("FIRECRAWL_API_KEY")
+    if not key:
+        raise SearchError("FIRECRAWL_API_KEY not configured.", code=401)
+    body = json.dumps({"query": query, "limit": max(1, min(limit, 15))}).encode("utf-8")
+    _, _, raw = req_fn(
+        FIRECRAWL_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("firecrawl", r.get("title") or "", r.get("url") or "", r.get("description") or r.get("markdown") or "")
+        for r in (data.get("data") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
+
+
+def search_jina_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 16.0) -> list[SearchItem]:
+    key = get_secret("JINA_API_KEY")
+    if not key:
+        raise SearchError("JINA_API_KEY not configured.", code=401)
+    url = f"https://s.jina.ai/{urllib.parse.quote(query)}"
+    _, _, raw = req_fn(
+        url,
+        headers={"Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": UA_CURL},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("jina", r.get("title") or "", r.get("url") or "", r.get("description") or r.get("content") or "")
+        for r in (data.get("data") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
+
+
+def search_linkup_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 18.0) -> list[SearchItem]:
+    key = get_secret("LINKUP_API_KEY")
+    if not key:
+        raise SearchError("LINKUP_API_KEY not configured.", code=401)
+    body = json.dumps({"q": query, "depth": "standard", "outputType": "searchResults"}).encode("utf-8")
+    _, _, raw = req_fn(
+        LINKUP_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return [
+        _make_item("linkup", r.get("name") or r.get("title") or "", r.get("url") or "", r.get("content") or "")
+        for r in (data.get("results") or [])[:limit]
+        if isinstance(r, dict) and r.get("url")
+    ]
