@@ -90,6 +90,7 @@ def _read_markdown_new(url: str, *, req_fn=http_request, timeout: float = 15.0) 
         count=1,
     ).strip()
     body = re.sub(r"^---\s*\n[\s\S]*?\n---\s*\n?", "", body, count=1).strip()
+    body = re.sub(r"^<!DOCTYPE\s+html>\s*", "", body, count=1, flags=re.I).strip()
     if title.lower() == "converted content":
         title = ""
     return ReadDocument(url=url, title=title or url, content=body or text, source="markdown_new", kind="web")
@@ -112,7 +113,7 @@ def _read_exa_fetch(url: str, *, req_fn=http_request, timeout: float = 18.0) -> 
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "web_fetch_exa", "arguments": {"url": url}},
+        "params": {"name": "web_fetch_exa", "arguments": {"urls": [url]}},
     }).encode("utf-8")
     _, _, raw = req_fn(
         EXA_MCP_URL,
@@ -158,6 +159,27 @@ def _read_direct_html(url: str, *, req_fn=http_request, timeout: float = 15.0) -
     return ReadDocument(url=url, title=title or url, content=text, source="direct_html", kind="web")
 
 
+GITHUB_REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?/?$", re.I)
+
+
+def _read_github_readme(url: str, *, req_fn=http_request, timeout: float = 10.0) -> ReadDocument | None:
+    """Fast clean README fetch for GitHub repository root URLs (avoids HTML nav chrome)."""
+    m = GITHUB_REPO_RE.match(url.strip())
+    if not m:
+        return None
+    owner, repo = m.group(1), m.group(2)
+    for fname in ("README.md", "readme.md", "README.rst"):
+        raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{fname}"
+        try:
+            _, _, raw = req_fn(raw_url, headers={"User-Agent": UA_PY}, timeout=timeout)
+            text = sanitize_text(raw.decode("utf-8", "replace")).strip()
+            if len(text) >= 40:
+                return ReadDocument(url=url, title=f"{owner}/{repo} ({fname})", content=text, source="github_raw", kind="web")
+        except Exception:
+            continue
+    return None
+
+
 def read_any_url(
     ref: str,
     *,
@@ -176,6 +198,11 @@ def read_any_url(
 
     if not is_safe_http_url(raw):
         raise SearchError(f"Unsafe or unsupported URL (only public http/https URLs allowed): {raw!r}")
+
+    # 2. Fast-path clean README for GitHub repository root URLs
+    gh_doc = _read_github_readme(raw, req_fn=req_fn)
+    if gh_doc is not None:
+        return _trim_doc(gh_doc, max_chars)
 
     jina_key = get_secret("JINA_API_KEY")
     cascade: list[tuple[str, Any]] = []
@@ -201,11 +228,11 @@ def read_any_url(
             return _trim_doc(doc, max_chars)
         except SearchError as e:
             errors.append(f"{pid}: {e}")
-            if health and pid != "direct_html":
+            # Only cool down a reader globally on explicit service-level throttling/auth refusal (429/401/403).
+            # A single target site's anti-bot wall returning 500/502/404 must NOT poison the reader for other sites!
+            if health and pid != "direct_html" and e.code in (401, 403, 429):
                 health.record_failure(pid, code=e.code, error=str(e), retry_after=e.retry_after)
         except Exception as e:
             errors.append(f"{pid}: {e}")
-            if health and pid != "direct_html":
-                health.record_failure(pid, error=str(e))
 
     raise SearchError("All readers failed: " + "; ".join(errors))

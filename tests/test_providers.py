@@ -245,7 +245,7 @@ class TestWebAndSocialProviders(unittest.TestCase):
     def test_markdown_new_strips_boilerplate_headers(self):
         md_raw = (
             "Title: Converted Content\n\nURL Source: https://example.com\n\nMarkdown Content:\n"
-            "---\ntitle: Demo\ndescription: Meta\n---\nReal body paragraph here, long enough to pass threshold."
+            "---\ntitle: Demo\ndescription: Meta\n---\n<!DOCTYPE html>\nReal body paragraph here, long enough to pass threshold."
         )
         with tempfile.TemporaryDirectory() as td:
             hs = HealthStore(Path(td) / "h.json")
@@ -254,7 +254,70 @@ class TestWebAndSocialProviders(unittest.TestCase):
             self.assertNotIn("URL Source:", doc.content)
             self.assertNotIn("Markdown Content:", doc.content)
             self.assertNotIn("description: Meta", doc.content)
+            self.assertNotIn("<!DOCTYPE", doc.content)
             self.assertEqual(doc.title, "https://example.com")
+
+    def test_single_site_500_does_not_poison_reader_for_other_sites(self):
+        def fake_req(url, **kw):
+            if "zhihu.com" in url:
+                raise SearchError("HTTP 500: target blocked", code=500)
+            if "markdown.new" in url:
+                return 200, {}, b"Title: Good Blog\n\nMarkdown Content:\nClean full markdown body for normal blog site."
+            raise SearchError("HTTP 500", code=500)
+
+        with tempfile.TemporaryDirectory() as td:
+            hs = HealthStore(Path(td) / "h.json")
+            with self.assertRaises(SearchError):
+                read_any_url("https://www.zhihu.com/question/123", health=hs, req_fn=fake_req)
+            # markdown_new must NOT be cooled down by Zhihu's 500
+            self.assertFalse(hs.should_skip("markdown_new"))
+            doc = read_any_url("https://simonwillison.net/post", health=hs, req_fn=fake_req)
+            self.assertEqual(doc.source, "markdown_new")
+
+    def test_github_repo_fast_path_reads_raw_readme(self):
+        def fake_req(url, **kw):
+            if "raw.githubusercontent.com/xai-org/x-algorithm/HEAD/README.md" in url:
+                return 200, {}, b"# X Algorithm\n\nClean README markdown content without GitHub HTML nav chrome."
+            raise AssertionError(f"Unexpected url: {url}")
+
+        doc = read_any_url("https://github.com/xai-org/x-algorithm", req_fn=fake_req)
+        self.assertEqual(doc.source, "github_raw")
+        self.assertIn("# X Algorithm", doc.content)
+
+    def test_x_article_omits_redundant_bare_article_url_line(self):
+        def fake_req(url, **kw):
+            payload = {
+                "tweet": {
+                    "id": "2124680457623425334",
+                    "url": "https://x.com/u/status/2124680457623425334",
+                    "text": "https://x.com/i/article/2124679419419860992",
+                    "author": {"name": "Author", "screen_name": "u"},
+                    "article": {"title": "Clean Title", "content": {"blocks": [{"type": "unstyled", "text": "Body text"}]}},
+                }
+            }
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        doc = read_x_post("https://x.com/u/status/2124680457623425334", req_fn=fake_req)
+        self.assertTrue(doc.content.startswith("# Clean Title"))
+        self.assertNotIn("x.com/i/article/", doc.content)
+
+    def test_exa_fetch_sends_urls_array(self):
+        captured = {}
+
+        def fake_req(url, body=None, **kw):
+            if "exa.ai" in url:
+                captured["payload"] = json.loads(body.decode("utf-8"))
+                sse = "data: " + json.dumps({
+                    "result": {"content": [{"type": "text", "text": "Title: Cached Zhihu\nText: Full cached answer body long enough to pass."}]}
+                })
+                return 200, {}, sse.encode("utf-8")
+            raise SearchError("HTTP 500", code=500)
+
+        with tempfile.TemporaryDirectory() as td:
+            hs = HealthStore(Path(td) / "h.json")
+            doc = read_any_url("https://www.zhihu.com/question/627281270", health=hs, req_fn=fake_req)
+            self.assertEqual(doc.source, "exa_fetch")
+            self.assertEqual(captured["payload"]["params"]["arguments"]["urls"], ["https://www.zhihu.com/question/627281270"])
 
 
 if __name__ == "__main__":

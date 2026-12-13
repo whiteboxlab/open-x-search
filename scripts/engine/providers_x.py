@@ -168,7 +168,11 @@ def read_x_post(ref: str, *, req_fn=http_request, timeout: float = 14.0) -> Read
     article_md = extract_article_text(tw.get("article"))
     is_article = bool(article_md)
     title = sanitize_text((tw.get("article") or {}).get("title") or "") if is_article else f"@{author}: {text[:80]}"
-    full_content = (text + ("\n\n" + article_md if article_md else "")).strip()
+    # Avoid duplicating bare x.com/i/article/... link above the article title
+    if is_article and re.fullmatch(r"https?://(?:x|twitter)\.com/i/article/\d+\S*", text.strip(), re.I):
+        full_content = article_md
+    else:
+        full_content = (text + ("\n\n" + article_md if article_md else "")).strip()
 
     quote = None
     if isinstance(tw.get("quote"), dict):
