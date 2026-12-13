@@ -8,10 +8,15 @@ Zero browser cookies, zero Tor, automatic circuit-breaker & silent multi-engine 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+if sys.version_info < (3, 10):
+    sys.stderr.write("error: open-x-search requires Python 3.10 or newer.\n")
+    raise SystemExit(1)
 
 # Allow running directly as `python scripts/xsearch.py` from any working directory
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -19,6 +24,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from engine import __version__  # noqa: E402
+from engine.catalog import PROVIDER_CATALOG  # noqa: E402
 from engine.config import MANAGED_KEYS, list_configured_keys, set_secret  # noqa: E402
 from engine.doctor import build_doctor_report, format_doctor_text  # noqa: E402
 from engine.health import HealthStore  # noqa: E402
@@ -43,10 +49,11 @@ def _fmt_metrics(it: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def _print_search_results(res: dict[str, Any], *, verbose: bool = False) -> None:
+def _print_search_results(res: dict[str, Any], *, verbose: bool = False, show_first_run_tip: bool = False) -> None:
     items = res.get("items") or []
     if not items:
         print(f"No results found for {res.get('query')!r}.")
+        print("Tip: Try broader keywords, or run `xsearch doctor --live` to inspect channel reachability.")
         if verbose:
             print("meta:", json.dumps(res.get("meta"), ensure_ascii=False))
         return
@@ -65,6 +72,9 @@ def _print_search_results(res: dict[str, Any], *, verbose: bool = False) -> None
         if verbose:
             print(f"   [sources={','.join(it.get('sources') or [])} score={it.get('score')}]")
         print()
+
+    if show_first_run_tip:
+        print("Tip: 23 zero-key free channels are active. Run `xsearch doctor` to see 8 optional free no-card keys.")
 
     if verbose:
         print("--- engine execution trace ---")
@@ -92,7 +102,9 @@ def _print_read_doc(doc: ReadDocument) -> None:
 
 
 def cmd_x(args: argparse.Namespace) -> None:
-    orch = SearchOrchestrator()
+    hs = HealthStore()
+    first_run = (not hs.path.exists()) and (not list_configured_keys())
+    orch = SearchOrchestrator(health=hs)
     res = orch.search_x(
         args.query,
         cn=args.cn,
@@ -111,11 +123,13 @@ def cmd_x(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
-        _print_search_results(res, verbose=args.verbose)
+        _print_search_results(res, verbose=args.verbose, show_first_run_tip=first_run)
 
 
 def cmd_search(args: argparse.Namespace) -> None:
-    orch = SearchOrchestrator()
+    hs = HealthStore()
+    first_run = (not hs.path.exists()) and (not list_configured_keys())
+    orch = SearchOrchestrator(health=hs)
     res = orch.search_web(
         args.query,
         scope=args.scope,
@@ -128,7 +142,7 @@ def cmd_search(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
-        _print_search_results(res, verbose=args.verbose)
+        _print_search_results(res, verbose=args.verbose, show_first_run_tip=first_run)
 
 
 def cmd_read(args: argparse.Namespace) -> None:
@@ -237,7 +251,51 @@ def cmd_doctor(args: argparse.Namespace) -> None:
         print(format_doctor_text(report))
 
 
+def interactive_setup(
+    *,
+    input_fn: Callable[[str], str] = input,
+    secret_fn: Callable[[str], str] = getpass.getpass,
+    print_fn: Callable[[str], None] = print,
+    config_path: Path | None = None,
+) -> list[str]:
+    """Hidden-input interactive wizard for saving optional free no-card keys without shell history leaks."""
+    tier1 = [p for p in PROVIDER_CATALOG if p.tier == 1 and p.env_key]
+    configured = list_configured_keys(config_path=config_path)
+    print_fn("=== Open X Search — Interactive Free Key Setup (No Credit Card Needed) ===")
+    print_fn("Enter a number to configure a key (input is hidden), or press Enter / 'q' to finish.\n")
+    for idx, p in enumerate(tier1, 1):
+        status = f"[ON : {configured[p.env_key]}]" if p.env_key in configured else "[OFF]"
+        print_fn(f"  {idx}. {p.name} ({p.env_key}) {status}")
+        print_fn(f"     Free quota: {p.free_quota}")
+        print_fn(f"     Signup URL: {p.signup_url}")
+
+    saved_keys: list[str] = []
+    while True:
+        try:
+            choice = input_fn("\nSelect number (1-9, or Enter to exit): ").strip()
+        except EOFError:
+            break
+        if not choice or choice.lower() in ("q", "quit", "exit"):
+            break
+        if not choice.isdigit() or not (1 <= int(choice) <= len(tier1)):
+            print_fn("Please enter a valid number or press Enter to exit.")
+            continue
+        spec = tier1[int(choice) - 1]
+        val = secret_fn(f"Paste {spec.env_key} (hidden, empty to cancel): ").strip()
+        if not val:
+            print_fn("Cancelled.")
+            continue
+        fp = set_secret(spec.env_key, val, config_path=config_path)
+        saved_keys.append(spec.env_key)
+        print_fn(f"Saved {spec.env_key} to {fp} (hidden).")
+    return saved_keys
+
+
 def cmd_setup(args: argparse.Namespace) -> None:
+    if not args.set_kv and not args.unset and not args.json and sys.stdin.isatty():
+        interactive_setup()
+        return
+
     if args.set_kv:
         for item in args.set_kv:
             if "=" not in item:

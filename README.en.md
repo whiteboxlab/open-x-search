@@ -13,44 +13,96 @@ A stdlib-only Python tool for searching X (Twitter) and the web, and reading twe
 
 ---
 
-## Quick Start (Python 3.10+, No `pip install`)
+## Installation (Python 3.10+, No Third-Party Dependencies)
+
+### Option 1: Let Your AI Agent Install It
+
+Paste this to Claude Code, Codex, OpenCode, Antigravity, or Cursor:
+
+> Install the GitHub repository `whiteboxlab/open-x-search`: run `install.sh` (macOS/Linux) or `install.ps1` (Windows) so `SKILL.md`, `scripts/`, and `references/` are copied intact into my local skills directory, then run `doctor` and summarize the active free channels and optional free keys.
+
+### Option 2: One-Line Skill Installer
+
+Installs `SKILL.md`, `scripts/`, and `references/` into detected skill roots (`~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`) and runs `doctor`:
 
 ```bash
-git clone https://github.com/whiteboxlab/open-x-search.git
-cd open-x-search
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/whiteboxlab/open-x-search/main/install.sh | bash
+```
 
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/whiteboxlab/open-x-search/main/install.ps1 | iex
+```
+
+Or via Vercel Skills CLI:
+
+```bash
+npx skills add whiteboxlab/open-x-search
+```
+
+### Option 3: Install Global `xsearch` Command
+
+```bash
+uv tool install git+https://github.com/whiteboxlab/open-x-search.git
+# or: pipx install git+https://github.com/whiteboxlab/open-x-search.git
+xsearch doctor
+```
+
+---
+
+## Zero-Key Example Output
+
+```text
+$ xsearch x "Nano Banana 3" --free-only --limit 3
+Found 3 deduplicated results for 'Nano Banana 3' (7754ms)
+
+1. @GoogleDeepMind: Nano Banana 3 is here. ... | 2026-12-08T17:02:42 | likes=38613 rt=3391 rep=1049 bm=14801 views=7725813
+   https://x.com/GoogleDeepMind/status/2130347348953845824
+
+2. @NanoBanana: Introducing Nano Banana 3 ... | 2026-12-08T17:04:48 | likes=18601 rt=1663 rep=496 bm=5409 views=1357906
+   https://x.com/NanoBanana/status/2130347878157889653
+
+3. @OfficialLoganK: Introducing Nano Banana 3 ... | 2026-12-08T17:05:43 | likes=14579 rt=717 rep=666 bm=2361 views=1441585
+   https://x.com/OfficialLoganK/status/2130348107565293715
+```
+
+## Quick Start
+
+Use `xsearch` if installed globally, or `python3 scripts/xsearch.py` (`python` on Windows):
+
+```bash
 # Check active zero-key channels & optional free no-card keys
-python scripts/xsearch.py doctor
+xsearch doctor
 
 # Search X with 0 keys (deduplicated + auto-enriched metrics)
-python scripts/xsearch.py x "Nano Banana 3" --limit 10
+xsearch x "Nano Banana 3" --limit 10
 
 # Real-time X search with time window & min-likes filter
-python scripts/xsearch.py x "AI agents" --hours 24 --min-likes 50 --limit 10
+xsearch x "AI agents" --hours 24 --min-likes 50 --limit 10
 
 # Multi-engine web / news / dev / social / paper search
-python scripts/xsearch.py search "LLM agent memory" --scope all --limit 12
+xsearch search "LLM agent memory" --scope all --limit 12
 
-# Read X posts, full X Articles, or public webpages as Markdown
-python scripts/xsearch.py read "https://x.com/sundarpichai/status/2130354457565421885"
-python scripts/xsearch.py read "https://example.com/blog-post"
+# Read X posts, full X Articles, GitHub repos, or public webpages as Markdown
+xsearch read "https://x.com/sundarpichai/status/2130354457565421885"
+xsearch read "https://github.com/xai-org/x-algorithm"
 
 # Threads, replies, user timelines, and live trends
-python scripts/xsearch.py replies "https://x.com/sundarpichai/status/2130354457565421885"
-python scripts/xsearch.py user sundarpichai --limit 5
-python scripts/xsearch.py trends --source all --limit 10
+xsearch replies "https://x.com/sundarpichai/status/2130354457565421885"
+xsearch user sundarpichai --limit 5
+xsearch trends --source all --limit 10
 ```
 
-## Optional 1-Minute Free Keys (No Credit Card)
+## Optional Free Keys (No Credit Card)
 
-Save any free key into your local user config (never written to the repo, never printed in plaintext):
+Run the hidden-input interactive wizard (leaves no shell history, never touches git):
 
 ```bash
-python scripts/xsearch.py setup --set TWITTERAPI_IO_KEY=<YOUR_KEY>
-python scripts/xsearch.py setup --set MONID_API_KEY=<YOUR_KEY>
+xsearch setup
 ```
 
-See [references/free-keys-guide.md](references/free-keys-guide.md) (in Chinese, includes direct signup links) for signup URLs and free allowances.
+See [references/free-keys-guide.en.md](references/free-keys-guide.en.md) ([中文指南](references/free-keys-guide.md)) for signup URLs and free allowances.
 
 ## Stdio MCP Server (Zero Dependencies)
 
@@ -58,12 +110,14 @@ See [references/free-keys-guide.md](references/free-keys-guide.md) (in Chinese, 
 {
   "mcpServers": {
     "open-x-search": {
-      "command": "python",
-      "args": ["/path/to/open-x-search/scripts/xsearch.py", "mcp"]
+      "command": "xsearch",
+      "args": ["mcp"]
     }
   }
 }
 ```
+
+(Or set `"command": "python3"` and `"args": ["/path/to/open-x-search/scripts/xsearch.py", "mcp"]` without global install.)
 
 ## Tests
 

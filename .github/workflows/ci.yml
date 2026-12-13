@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README*.md"
+      - "references/**"
+      - "LICENSE"
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.12", "3.13"]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run full unit & adversarial test suite
+        env:
+          PYTHONUTF8: "1"
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify editable package install & xsearch CLI entrypoint
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install --no-build-isolation --no-deps . || python -m pip install .
+          xsearch --version
+          xsearch doctor --json
+
+      - name: Verify skill installer (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          TMP_SKILL="$(mktemp -d)/open-x-search"
+          OPEN_X_SEARCH_SKILL_DIR="$TMP_SKILL" bash ./install.sh
+          test -f "$TMP_SKILL/SKILL.md"
+          test -f "$TMP_SKILL/scripts/xsearch.py"
+          test -f "$TMP_SKILL/scripts/engine/orchestrator.py"
+          test -f "$TMP_SKILL/references/free-keys-guide.md"
+
+      - name: Verify skill installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "skill-smoke\open-x-search"
+          $env:OPEN_X_SEARCH_SKILL_DIR = $tmp
+          ./install.ps1
+          if (-not (Test-Path "$tmp\SKILL.md")) { throw "Missing SKILL.md" }
+          if (-not (Test-Path "$tmp\scripts\engine\orchestrator.py")) { throw "Missing engine" }
+          if (-not (Test-Path "$tmp\references\free-keys-guide.en.md")) { throw "Missing en guide" }

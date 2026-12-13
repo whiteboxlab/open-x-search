@@ -24,7 +24,8 @@ Zero-dependency Python (3.10+ stdlib only) search and reading tool for AI agents
 
 ## Script Entrypoint
 
-Locate `scripts/xsearch.py` relative to this skill directory and run with `python` (or `python3` / `uv run --no-project python`). On Windows, set `PYTHONUTF8=1` if the host shell uses a non-UTF-8 code page.
+1. Prefer the installed short command `xsearch` if it is on `PATH` (installed via `uv tool install` / `pipx` / `pip`).
+2. Otherwise locate `scripts/xsearch.py` relative to this skill directory and invoke it with `python3` (macOS/Linux), `python` (Windows), or `uv run --no-project python`. On Windows, set `PYTHONUTF8=1` when the host shell does not default to UTF-8.
 
 ## Command Routing Guide
 
@@ -113,7 +114,7 @@ If the user wants MCP tool registration in Claude Desktop, Cursor, OpenCode, or 
 
 When a user installs this skill for the first time or asks how to get the best search quality:
 
-1. Run `python scripts/xsearch.py doctor` and summarize in plain language:
+1. Run `xsearch doctor` (or `python scripts/xsearch.py doctor`) and summarize in plain language:
    - **Already active out of the box**: 23 zero-key free channels covering X reading/articles/replies, multi-engine web + `site:x.com` search, webpage-to-Markdown reading, X trends, Chinese hotlists, Hacker News, GitHub, arXiv, and Wikipedia.
-   - **Recommended 1-minute free upgrades (no credit card required)**: Read [free-keys-guide.md](references/free-keys-guide.md) and recommend only the 1-3 keys matching the user's goal (start with `TWITTERAPI_IO_KEY` for real-time X + `MONID_API_KEY` for 200/day free social & 500/hr TinyFish + `TAVILY_API_KEY` or `EXA_API_KEY` for recurring monthly web credits).
-2. Offer to save any key the user acquires via `python scripts/xsearch.py setup --set KEY=VALUE` (or instruct them to set an OS user environment variable so the plaintext never enters chat history).
+   - **Recommended 1-minute free upgrades (no credit card required)**: Read [free-keys-guide.md](references/free-keys-guide.md) (Chinese) or [free-keys-guide.en.md](references/free-keys-guide.en.md) (English) and recommend only the 1-3 keys matching the user's goal (start with `TWITTERAPI_IO_KEY` for real-time X + `MONID_API_KEY` for 200/day free social & 500/hr TinyFish + `TAVILY_API_KEY` or `EXA_API_KEY` for recurring monthly web credits).
+2. Let the user run interactive `xsearch setup` (hidden prompt, leaves no shell history), or set an OS environment variable, or pass `xsearch setup --set KEY=VALUE`.

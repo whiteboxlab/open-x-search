@@ -84,6 +84,43 @@ class TestConfigAndDoctorCLI(unittest.TestCase):
             serper_row = next(r for r in doc_data["tier1_free_key_channels"] if r["id"] == "serper")
             self.assertTrue(serper_row["configured"])
 
+    def test_interactive_setup_saves_hidden_key_without_echoing_plaintext(self):
+        import xsearch
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.json"
+            answers = iter(["99", "abc", "5", ""])
+            secret_val = "serper_hidden_" + "xyz987654321"
+            printed: list[str] = []
+
+            saved = xsearch.interactive_setup(
+                input_fn=lambda _p: next(answers),
+                secret_fn=lambda _p: secret_val,
+                print_fn=printed.append,
+                config_path=cfg,
+            )
+            self.assertEqual(saved, ["SERPER_API_KEY"])
+            self.assertEqual(get_secret("SERPER_API_KEY", config_path=cfg), secret_val)
+            all_out = "\n".join(printed)
+            self.assertNotIn(secret_val, all_out)
+
+    def test_print_search_results_first_run_and_empty_tips(self):
+        import contextlib
+        import xsearch
+
+        buf_empty = io.StringIO()
+        with contextlib.redirect_stdout(buf_empty):
+            xsearch._print_search_results({"query": "nope", "items": [], "meta": {}})
+        self.assertIn("xsearch doctor --live", buf_empty.getvalue())
+
+        buf_ok = io.StringIO()
+        with contextlib.redirect_stdout(buf_ok):
+            xsearch._print_search_results(
+                {"query": "AI", "elapsed_ms": 120, "items": [{"title": "T", "url": "https://example.com", "snippet": "S"}]},
+                show_first_run_tip=True,
+            )
+        self.assertIn("23 zero-key free channels", buf_ok.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
