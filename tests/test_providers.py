@@ -102,7 +102,10 @@ class TestXProviders(unittest.TestCase):
         self.assertEqual(sleeps, [2.0])
         self.assertEqual(res["total_bonus_credits"], 9400)
 
-        bal = fetch_twitterapi_balance(req_fn=lambda url, **kw: (200, {}, json.dumps({"recharge_credits": 0, "total_bonus_credits": 9400}).encode()))
+        bal = fetch_twitterapi_balance(
+            api_key="new1_" + "testkey12345678901234567890",
+            req_fn=lambda url, **kw: (200, {}, json.dumps({"recharge_credits": 0, "total_bonus_credits": 9400}).encode()),
+        )
         self.assertEqual(bal["total_credits"], 9400)
         self.assertEqual(bal["approx_tweets_remaining"], 626)
 

@@ -447,8 +447,8 @@ def fetch_user_tweets_twitterapi(
     return items, str(d.get("next_cursor") or "")
 
 
-def fetch_twitterapi_balance(*, req_fn=http_request) -> dict[str, Any]:
-    d = twapi_request("/oapi/my/info", min_interval=0.0, req_fn=req_fn)
+def fetch_twitterapi_balance(*, api_key: str | None = None, req_fn=http_request) -> dict[str, Any]:
+    d = twapi_request("/oapi/my/info", api_key=api_key, min_interval=0.0, req_fn=req_fn)
     recharge = int(d.get("recharge_credits") or 0)
     bonus = int(d.get("total_bonus_credits") or d.get("bonus_credits") or 0)
     total = recharge + bonus
