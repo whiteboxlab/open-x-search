@@ -62,11 +62,11 @@ TRENDS24_REGION_SLUG: dict[str, str] = {
 }
 
 NITTER_MIRRORS: tuple[str, ...] = (
-    "xcancel.com",
+    "nitter.tiekoetter.com",
     "nitter.privacyredirect.com",
     "nitter.poast.org",
-    "nitter.tiekoetter.com",
     "nitter.space",
+    "xcancel.com",
     "lightbrd.com",
 )
 
@@ -129,16 +129,64 @@ def _extract_media_urls(media: Any) -> list[str]:
     return list(dict.fromkeys(urls))
 
 
-def fetch_tweet_raw(ref: str, *, req_fn=http_request, timeout: float = 14.0) -> dict[str, Any]:
+def _normalise_vxtwitter(d: dict[str, Any]) -> dict[str, Any]:
+    """Normalize top-level api.vxtwitter.com JSON into FxEmbed-compatible dict."""
+    screen_name = sanitize_text(d.get("user_screen_name") or "")
+    tid = str(d.get("tweetID") or d.get("conversationID") or "")
+    quote = None
+    qrt = d.get("qrt")
+    if isinstance(qrt, dict) and (qrt.get("text") or qrt.get("tweetID")):
+        q_handle = sanitize_text(qrt.get("user_screen_name") or "")
+        quote = {
+            "author": {"screen_name": q_handle, "name": sanitize_text(qrt.get("user_name") or "")},
+            "url": str(qrt.get("tweetURL") or (f"https://x.com/{q_handle or 'i'}/status/{qrt.get('tweetID')}" if qrt.get("tweetID") else "")),
+            "text": sanitize_text(qrt.get("text") or ""),
+        }
+    media_urls = d.get("mediaURLs") or []
+    media_list = [{"url": str(u)} for u in media_urls if u] if isinstance(media_urls, list) else []
+    return {
+        "url": str(d.get("tweetURL") or (f"https://x.com/{screen_name or 'i'}/status/{tid}" if tid else "")),
+        "id": tid,
+        "text": sanitize_text(d.get("text") or ""),
+        "created_at": str(d.get("date") or ""),
+        "likes": d.get("likes"),
+        "retweets": d.get("retweets"),
+        "replies": d.get("replies"),
+        "quotes": None,
+        "bookmarks": None,
+        "views": d.get("views"),
+        "author": {
+            "name": sanitize_text(d.get("user_name") or ""),
+            "screen_name": screen_name,
+        },
+        "media": media_list,
+        "article": d.get("article"),
+        "quote": quote,
+    }
+
+
+def fetch_tweet_raw(
+    ref: str,
+    *,
+    health: HealthStore | None = None,
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> dict[str, Any]:
     """Read one X post or X Article via $0 FxEmbed -> VxTwitter -> Twitter Syndication."""
     handle, tid = parse_tweet_ref(ref)
-    sources = (
-        ("fxembed", f"{FX_V1}/{handle}/status/{tid}" if handle else f"{FX_V1}/i/status/{tid}"),
-        ("vxtwitter", f"{VX_V1}/{handle}/status/{tid}" if handle else f"{VX_V1}/i/status/{tid}"),
-        ("syndication", f"{SYND_URL}?id={tid}&lang=en&token=a"),
-    )
+    source_urls = {
+        "fxembed": f"{FX_V1}/{handle}/status/{tid}" if handle else f"{FX_V1}/i/status/{tid}",
+        "vxtwitter": f"{VX_V1}/{handle}/status/{tid}" if handle else f"{VX_V1}/i/status/{tid}",
+        "syndication": f"{SYND_URL}?id={tid}&lang=en&token=a",
+    }
+    base_order = ("fxembed", "vxtwitter", "syndication")
+    base_weights = {"fxembed": 1.55, "vxtwitter": 1.20, "syndication": 0.45}
+    ordered_names = health.rank_providers(base_order, base_weights) if health else list(base_order)
+
     errors: list[str] = []
-    for name, url in sources:
+    for name in ordered_names:
+        url = source_urls[name]
+        t0 = time.time()
         try:
             _, _, raw = req_fn(url, headers={"User-Agent": UA_CURL, "Accept": "*/*"}, timeout=timeout)
             data = json.loads(raw.decode("utf-8", "replace"))
@@ -146,21 +194,50 @@ def fetch_tweet_raw(ref: str, *, req_fn=http_request, timeout: float = 14.0) -> 
                 if data.get("__typename") == "Tweet":
                     norm = _normalise_syndication(data)
                     norm["_source"] = name
+                    if health:
+                        health.record_success(name, (time.time() - t0) * 1000)
+                    return norm
+            elif name == "vxtwitter":
+                if isinstance(data.get("tweet"), dict):
+                    tw = data["tweet"]
+                    tw["_source"] = name
+                    tw["text"] = sanitize_text(tw.get("text") or "")
+                    if health:
+                        health.record_success(name, (time.time() - t0) * 1000)
+                    return tw
+                if isinstance(data, dict) and (data.get("text") is not None or data.get("tweetID")):
+                    norm = _normalise_vxtwitter(data)
+                    norm["_source"] = name
+                    if health:
+                        health.record_success(name, (time.time() - t0) * 1000)
                     return norm
             else:
                 tw = data.get("tweet")
                 if isinstance(tw, dict):
                     tw["_source"] = name
                     tw["text"] = sanitize_text(tw.get("text") or "")
+                    if health:
+                        health.record_success(name, (time.time() - t0) * 1000)
                     return tw
             errors.append(f"{name}: empty payload")
+        except SearchError as e:
+            errors.append(f"{name}: {e}")
+            # Do not poison mirror health on a single deleted/missing tweet (404)
+            if health and e.code in (401, 403, 410, 429, 500, 502, 503, 504):
+                health.record_failure(name, code=e.code, error=str(e), retry_after=e.retry_after)
         except Exception as e:
             errors.append(f"{name}: {e}")
     raise SearchError("Failed to read X post across all free mirrors: " + "; ".join(errors))
 
 
-def read_x_post(ref: str, *, req_fn=http_request, timeout: float = 14.0) -> ReadDocument:
-    tw = fetch_tweet_raw(ref, req_fn=req_fn, timeout=timeout)
+def read_x_post(
+    ref: str,
+    *,
+    health: HealthStore | None = None,
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> ReadDocument:
+    tw = fetch_tweet_raw(ref, health=health, req_fn=req_fn, timeout=timeout)
     a = tw.get("author") or {}
     author = sanitize_text(a.get("screen_name") or "")
     author_name = sanitize_text(a.get("name") or "")
@@ -482,14 +559,27 @@ def fetch_user_tweets_nitter_rss(
     limit: int = 10,
     health: HealthStore | None = None,
     req_fn=http_request,
-    timeout: float = 8.0,
+    timeout: float = 4.5,
 ) -> list[SearchItem]:
-    """Try healthy Nitter mirrors for $0 RSS timeline; respects cooldown store."""
+    """Try top healthy Nitter mirrors in parallel for $0 RSS timeline (avoids sequential slow stalls)."""
+    import concurrent.futures
+
     h = parse_handle(handle)
-    for host in NITTER_MIRRORS:
+    if health:
+        pid_map = {f"nitter:{host}": host for host in NITTER_MIRRORS}
+        ranked_pids = health.rank_providers(pid_map.keys())
+        mirrors = [pid_map[pid] for pid in ranked_pids if not health.should_skip(pid)]
+    else:
+        mirrors = list(NITTER_MIRRORS)
+
+    if not mirrors:
+        return []
+
+    # Probe up to 3 top candidates in parallel (or sequentially if mocked/single)
+    batch = mirrors[:3]
+
+    def _probe_host(host: str) -> list[SearchItem]:
         pid = f"nitter:{host}"
-        if health and health.should_skip(pid):
-            continue
         t0 = time.time()
         try:
             _, _, raw = req_fn(f"https://{host}/{h}/rss", headers={"User-Agent": UA_BROWSER}, timeout=timeout)
@@ -504,7 +594,6 @@ def fetch_user_tweets_nitter_rss(
                 pub = sanitize_text(elem.findtext("pubDate") or "")
                 desc = re.sub(r"<[^>]+>", " ", elem.findtext("description") or "")
                 desc = sanitize_text(re.sub(r"\s+", " ", desc)).strip()
-                # Rewrite nitter mirror URL to canonical x.com
                 tid_m = re.search(r"/status/(\d{10,25})", link)
                 tid = tid_m.group(1) if tid_m else ""
                 x_url = f"https://x.com/{h}/status/{tid}" if tid else link
@@ -529,9 +618,31 @@ def fetch_user_tweets_nitter_rss(
         except SearchError as e:
             if health:
                 health.record_failure(pid, code=e.code, error=str(e), retry_after=e.retry_after)
+            return []
         except Exception as e:
             if health:
                 health.record_failure(pid, error=str(e))
+            return []
+
+    if req_fn is not http_request:
+        # Deterministic sequential path for unit tests with mock req_fn
+        for host in mirrors:
+            items = _probe_host(host)
+            if items:
+                return items
+        return []
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(batch))
+    futs = [pool.submit(_probe_host, host) for host in batch]
+    try:
+        for fut in concurrent.futures.as_completed(futs, timeout=timeout + 1.0):
+            items = fut.result()
+            if items:
+                return items
+    except Exception:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return []
 
 

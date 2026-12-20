@@ -74,7 +74,9 @@ def _print_search_results(res: dict[str, Any], *, verbose: bool = False, show_fi
         print()
 
     if show_first_run_tip:
-        print("Tip: 23 zero-key free channels are active. Run `xsearch doctor` to see 8 optional free no-card keys.")
+        t0 = sum(1 for p in PROVIDER_CATALOG if p.tier == 0 and p.status != "discontinued")
+        t1 = sum(1 for p in PROVIDER_CATALOG if p.tier == 1 and p.status != "discontinued")
+        print(f"Tip: {t0} zero-key free channels are active. Run `xsearch doctor` to see {t1} optional free no-card keys.")
 
     if verbose:
         print("--- engine execution trace ---")
@@ -134,6 +136,7 @@ def cmd_search(args: argparse.Namespace) -> None:
         args.query,
         scope=args.scope,
         lang="zh" if args.cn else args.lang,
+        cn=args.cn,
         freshness=args.freshness,
         limit=args.limit,
         free_only=args.free_only,
@@ -227,6 +230,16 @@ def cmd_trends(args: argparse.Namespace) -> None:
         print("=== Hacker News (AI/Tech) ===")
         for i, r in enumerate(sections["tech_hn"], 1):
             print(f"  {i:2d}. {r['title']} ({r['url']})")
+        print()
+    if sections.get("tech_lobsters"):
+        print("=== Lobste.rs (Systems/Dev) ===")
+        for i, r in enumerate(sections["tech_lobsters"], 1):
+            print(f"  {i:2d}. {r['title']} ({r['url']})")
+        print()
+    if sections.get("tech_hf_papers"):
+        print("=== Hugging Face Daily Papers ===")
+        for i, r in enumerate(sections["tech_hf_papers"], 1):
+            print(f"  {i:2d}. {r['title']} ({r['url']})")
 
 
 def cmd_balance(args: argparse.Namespace) -> None:
@@ -259,7 +272,7 @@ def interactive_setup(
     config_path: Path | None = None,
 ) -> list[str]:
     """Hidden-input interactive wizard for saving optional free no-card keys without shell history leaks."""
-    tier1 = [p for p in PROVIDER_CATALOG if p.tier == 1 and p.env_key]
+    tier1 = [p for p in PROVIDER_CATALOG if p.tier == 1 and p.env_key and p.status != "discontinued"]
     configured = list_configured_keys(config_path=config_path)
     print_fn("=== Open X Search — Interactive Free Key Setup (No Credit Card Needed) ===")
     print_fn("Enter a number to configure a key (input is hidden), or press Enter / 'q' to finish.\n")
@@ -272,7 +285,7 @@ def interactive_setup(
     saved_keys: list[str] = []
     while True:
         try:
-            choice = input_fn("\nSelect number (1-9, or Enter to exit): ").strip()
+            choice = input_fn(f"\nSelect number (1-{len(tier1)}, or Enter to exit): ").strip()
         except EOFError:
             break
         if not choice or choice.lower() in ("q", "quit", "exit"):
@@ -346,9 +359,9 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--json", action="store_true")
     px.set_defaults(fn=cmd_x)
 
-    ps = sub.add_parser("search", help="Unified multi-engine web/news/dev/social/paper search")
+    ps = sub.add_parser("search", help="Unified multi-engine web/news/dev/social/paper/ai search")
     ps.add_argument("query")
-    ps.add_argument("--scope", choices=["all", "web", "news", "dev", "social", "papers"], default="all")
+    ps.add_argument("--scope", choices=["all", "web", "news", "dev", "social", "papers", "ai"], default="all")
     ps.add_argument("--cn", action="store_true")
     ps.add_argument("--lang", default="en")
     ps.add_argument("--freshness", choices=["day", "week", "month", "year"], default=None)

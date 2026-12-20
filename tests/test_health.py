@@ -97,6 +97,46 @@ class TestHealthStore(unittest.TestCase):
             self.assertAlmostEqual(w2, 4.0, places=3)
             self.assertEqual(len(sleeps), 1)
 
+    def test_dynamic_effective_weight_ranking_empty_and_discontinued(self):
+        with tempfile.TemporaryDirectory() as td:
+            hs = HealthStore(Path(td) / "health.json")
+            t = 5000.0
+
+            # Fast reliable channel gets boosted
+            for i in range(4):
+                hs.record_success("fast_ok", latency_ms=800.0, now=t + i)
+            # Chronically empty channel does NOT increment ok_count and sinks in weight
+            for i in range(4):
+                hs.record_empty("fake_alive", latency_ms=1000.0, now=t + i)
+            # Transient 429 penalizes mildly compared to hard failures
+            hs.record_failure("rl_chan", code=429, error="Rate limited", now=t)
+            hs.record_success("rl_chan", latency_ms=1500.0, now=t + 1)
+            # Hard failing channel sinks sharply
+            hs.record_failure("hard_bad", code=500, error="server error", now=t)
+            hs.record_failure("hard_bad", code=502, error="bad gateway", now=t + 1)
+            # Permanently discontinued HTTP 410 gets 24h cooldown and minimal weight
+            cd_410 = hs.record_failure("gone_api", code=410, error="service_discontinued", now=t)
+            self.assertEqual(cd_410, 86400.0)
+            self.assertEqual(hs.status("gone_api", now=t + 10)["state"], "discontinued")
+            self.assertTrue(hs.should_skip("gone_api", now=t + 1000))
+
+            w_ok = hs.effective_weight("fast_ok", 1.0, now=t + 10)
+            w_empty = hs.effective_weight("fake_alive", 1.0, now=t + 10)
+            w_rl = hs.effective_weight("rl_chan", 1.0, now=t + 10)
+            w_hard = hs.effective_weight("hard_bad", 1.0, now=t + 10)
+            w_gone = hs.effective_weight("gone_api", 1.0, now=t + 10)
+
+            self.assertGreater(w_ok, 1.0)
+            self.assertGreater(w_rl, w_hard)
+            self.assertLess(w_empty, w_ok)
+            self.assertLessEqual(w_gone, 0.15)
+            self.assertEqual(hs.status("fake_alive")["ok_count"], 0)
+            self.assertEqual(hs.status("fake_alive")["consecutive_empty"], 4)
+
+            ranked = hs.rank_providers(["gone_api", "hard_bad", "fake_alive", "fast_ok"], now=t + 10)
+            self.assertEqual(ranked[0], "fast_ok")
+            self.assertEqual(ranked[-1], "gone_api")
+
 
 if __name__ == "__main__":
     unittest.main()

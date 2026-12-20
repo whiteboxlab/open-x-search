@@ -90,4 +90,5 @@ class ProviderSpec:
     free_quota: str = ""
     highlight: str = ""
     weight: float = 1.0
+    status: str = "active"  # "active" | "degraded" | "discontinued"
     notes: str = ""

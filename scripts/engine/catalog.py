@@ -1,11 +1,25 @@
-"""Single source of truth registry for all 26 zero-key and free-key search/read providers."""
+"""Single source of truth registry for all zero-key and free-key search/read providers.
+
+Ordered by real-world reliability, recall quality, and proxy friendliness:
+proxy-resilient workhorses lead each group, while shared-IP-sensitive or degraded
+channels sit further back as automatic fallbacks.
+"""
 
 from __future__ import annotations
 
 from .models import ProviderSpec
 
 PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
-    # ---------- Tier 0: Zero-key, out-of-the-box ----------
+    # ---------- Tier 0: Zero-key web & X search (ordered by proxy-resilient reliability) ----------
+    ProviderSpec(
+        id="parallel_free",
+        name="Parallel Hosted MCP (Free)",
+        tier=0,
+        capabilities=("x_search", "web_search"),
+        free_quota="Keyless hosted MCP (no key)",
+        highlight="Fast ~1.3s proxy-resilient JSON search with strong EN/CN & site:x.com freshness",
+        weight=1.45,
+    ),
     ProviderSpec(
         id="keenable",
         name="Keenable Public JSON",
@@ -13,7 +27,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("x_search", "web_search"),
         free_quota="Unlimited public JSON (no key)",
         highlight="Fast official JSON API with strong EN/CN & site:x.com recall",
-        weight=1.35,
+        weight=1.40,
     ),
     ProviderSpec(
         id="exa_free",
@@ -21,7 +35,25 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_search", "web_search"),
         free_quota="Keyless anonymous MCP",
-        highlight="Neural semantic search with clean summaries",
+        highlight="Neural semantic search with clean summaries and strong site:x.com recall",
+        weight=1.35,
+    ),
+    ProviderSpec(
+        id="firecrawl_keyless",
+        name="Firecrawl Keyless MCP",
+        tier=0,
+        capabilities=("x_search", "web_search"),
+        free_quota="Keyless remote MCP",
+        highlight="High-freshness web & site:x.com search with Markdown descriptions",
+        weight=1.30,
+    ),
+    ProviderSpec(
+        id="tavily_keyless",
+        name="Tavily Keyless",
+        tier=0,
+        capabilities=("x_search", "web_search"),
+        free_quota="Keyless IP allowance",
+        highlight="High Chinese & English recall; auto-cools gracefully on shared-IP 429",
         weight=1.25,
     ),
     ProviderSpec(
@@ -30,17 +62,8 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_search", "web_search"),
         free_quota="Unlimited RSS (no key, no captcha)",
-        highlight="Reliable EN/CN & site:x.com fallback with zero captcha",
-        weight=1.0,
-    ),
-    ProviderSpec(
-        id="ddg_lite",
-        name="DuckDuckGo Lite",
-        tier=0,
-        capabilities=("x_search", "web_search"),
-        free_quota="Keyless Lite endpoint",
-        highlight="Lightweight Chinese/English web recall bypassing HTML captcha",
-        weight=0.95,
+        highlight="Rock-solid EN/CN & site:x.com fallback with zero captcha",
+        weight=1.15,
     ),
     ProviderSpec(
         id="you_free",
@@ -48,27 +71,20 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_search", "web_search"),
         free_quota="Keyless daily IP allowance",
-        highlight="Supports freshness filter (day/week/month); auto-cools on shared IP 429",
-        weight=1.15,
+        highlight="Supports freshness filter on clean IPs; lower default priority due to shared-IP 429",
+        weight=0.85,
     ),
     ProviderSpec(
-        id="tavily_keyless",
-        name="Tavily Keyless",
+        id="ddg_lite",
+        name="DuckDuckGo Lite",
         tier=0,
         capabilities=("x_search", "web_search"),
-        free_quota="Keyless IP allowance",
-        highlight="High Chinese recall on clean residential IPs; auto-cools on 429",
-        weight=1.15,
+        free_quota="Keyless Lite endpoint",
+        highlight="Lightweight fallback on clean residential IPs; sinks behind proxy-resilient engines on challenge",
+        weight=0.80,
     ),
-    ProviderSpec(
-        id="firecrawl_keyless",
-        name="Firecrawl Keyless MCP",
-        tier=0,
-        capabilities=("x_search", "web_search"),
-        free_quota="Keyless IP allowance",
-        highlight="Clean IP search + markdown extraction; auto-cools if refused",
-        weight=1.05,
-    ),
+
+    # ---------- Tier 0: Zero-key X reading & mirrors ----------
     ProviderSpec(
         id="fxembed",
         name="FxEmbed (FxTwitter)",
@@ -76,7 +92,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("x_read", "x_thread", "x_replies", "x_profile"),
         free_quota="Unlimited public mirror ($0)",
         highlight="Reads single tweets, full X Articles, threads, replies, and auto-enriches metrics",
-        weight=1.5,
+        weight=1.55,
     ),
     ProviderSpec(
         id="vxtwitter",
@@ -84,17 +100,8 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_read",),
         free_quota="Unlimited public mirror ($0)",
-        highlight="Automatic fallback mirror for single X posts",
-        weight=1.0,
-    ),
-    ProviderSpec(
-        id="syndication",
-        name="X Official Syndication",
-        tier=0,
-        capabilities=("x_read",),
-        free_quota="Official public embed endpoint ($0)",
-        highlight="Third-line fallback for reading public tweets without login",
-        weight=0.9,
+        highlight="Fast top-level JSON fallback mirror for single X posts and metrics",
+        weight=1.20,
     ),
     ProviderSpec(
         id="nitter_rss",
@@ -102,8 +109,30 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_user",),
         free_quota="Public mirror RSS ($0)",
-        highlight="Zero-key timeline mirror pool with per-host circuit breaker",
-        weight=0.9,
+        highlight="Zero-key timeline mirror pool (many mirrors use PoW/451; auto-sinks behind web index when empty)",
+        weight=0.55,
+        status="degraded",
+    ),
+    ProviderSpec(
+        id="syndication",
+        name="X Official Syndication",
+        tier=0,
+        capabilities=("x_read",),
+        free_quota="Official public embed endpoint ($0)",
+        highlight="Last-resort embed fallback (frequently returns 403 on server/proxy IPs)",
+        weight=0.45,
+        status="degraded",
+    ),
+
+    # ---------- Tier 0: Zero-key universal web readers ----------
+    ProviderSpec(
+        id="parallel_fetch",
+        name="Parallel web_fetch (Free)",
+        tier=0,
+        capabilities=("web_read",),
+        free_quota="Keyless hosted MCP ($0)",
+        highlight="Sub-second (~0.8s) proxy-resilient clean Markdown extraction",
+        weight=1.30,
     ),
     ProviderSpec(
         id="markdown_new",
@@ -112,7 +141,16 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("web_read",),
         free_quota="Unlimited URL-to-Markdown ($0)",
         highlight="Converts any public webpage into clean LLM-ready Markdown",
-        weight=1.2,
+        weight=1.25,
+    ),
+    ProviderSpec(
+        id="firecrawl_scrape",
+        name="Firecrawl Keyless Scrape",
+        tier=0,
+        capabilities=("web_read",),
+        free_quota="Keyless remote MCP ($0)",
+        highlight="Anti-bot URL-to-Markdown scraper with zero API key",
+        weight=1.22,
     ),
     ProviderSpec(
         id="defuddle",
@@ -121,7 +159,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("web_read",),
         free_quota="Unlimited URL-to-Markdown ($0)",
         highlight="Clean article extraction with metadata frontmatter",
-        weight=1.15,
+        weight=1.20,
     ),
     ProviderSpec(
         id="exa_fetch",
@@ -130,16 +168,16 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("web_read",),
         free_quota="Keyless hosted MCP ($0)",
         highlight="Reliable full-page reader via Exa infrastructure",
-        weight=1.1,
+        weight=1.15,
     ),
     ProviderSpec(
         id="jina_free",
         name="Jina Reader (Anonymous)",
         tier=0,
         capabilities=("web_read",),
-        free_quota="Keyless on clean IPs ($0)",
-        highlight="Auto-recovers on clean IPs; upgradeable with free JINA_API_KEY",
-        weight=1.0,
+        free_quota="Keyless on clean domains/IPs ($0)",
+        highlight="High-speed webpage reader (blocks generic test domains anonymously; upgradeable via JINA_API_KEY)",
+        weight=0.95,
     ),
     ProviderSpec(
         id="direct_html",
@@ -148,8 +186,10 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("web_read",),
         free_quota="Local stdlib parser ($0, never fails on network-accessible pages)",
         highlight="Always-available final fallback with zero external dependency",
-        weight=0.7,
+        weight=0.70,
     ),
+
+    # ---------- Tier 0: Trends, news, dev, papers & knowledge ----------
     ProviderSpec(
         id="trends24",
         name="Trends24 & GetDayTrends",
@@ -157,7 +197,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("trends",),
         free_quota="Unlimited public X trend charts ($0)",
         highlight="Live X global and country trending topics without login",
-        weight=1.0,
+        weight=1.05,
     ),
     ProviderSpec(
         id="google_news",
@@ -166,7 +206,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("news", "trends"),
         free_quota="Unlimited EN/CN live news RSS ($0)",
         highlight="Up to 100 real-time Chinese & English news stories per query",
-        weight=1.1,
+        weight=1.15,
     ),
     ProviderSpec(
         id="newsnow",
@@ -175,7 +215,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("trends",),
         free_quota="Unlimited public hotlists ($0)",
         highlight="Live Weibo, Zhihu, V2EX, ITHome, Bilibili, Douyin, 36Kr boards",
-        weight=1.0,
+        weight=1.05,
     ),
     ProviderSpec(
         id="hn",
@@ -184,7 +224,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("social", "dev", "web_search"),
         free_quota="Unlimited official API ($0)",
         highlight="Real-time developer & AI discussions sorted by date",
-        weight=1.0,
+        weight=1.05,
     ),
     ProviderSpec(
         id="github",
@@ -193,7 +233,88 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("dev",),
         free_quota="Public REST API ($0)",
         highlight="Discover trending open-source repos and stars",
-        weight=1.0,
+        weight=1.05,
+    ),
+    ProviderSpec(
+        id="github_issues",
+        name="GitHub Issues Search",
+        tier=0,
+        capabilities=("dev",),
+        free_quota="Public REST API ($0)",
+        highlight="Real-world bug reports, solutions, and open-source discussions",
+        weight=0.95,
+    ),
+    ProviderSpec(
+        id="stackexchange",
+        name="Stack Exchange Q&A API",
+        tier=0,
+        capabilities=("dev",),
+        free_quota="Official public REST API ($0)",
+        highlight="High-signal StackOverflow developer answers and tags",
+        weight=1.05,
+    ),
+    ProviderSpec(
+        id="npm",
+        name="npm Registry Search",
+        tier=0,
+        capabilities=("dev",),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="JavaScript/TypeScript package discovery and versions",
+        weight=0.88,
+    ),
+    ProviderSpec(
+        id="crates",
+        name="Rust Crates.io Search",
+        tier=0,
+        capabilities=("dev",),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="Rust crate registry discovery and download metrics",
+        weight=0.85,
+    ),
+    ProviderSpec(
+        id="dockerhub",
+        name="Docker Hub Search",
+        tier=0,
+        capabilities=("dev",),
+        free_quota="Unlimited public REST API ($0)",
+        highlight="Container image and DevOps stack discovery",
+        weight=0.88,
+    ),
+    ProviderSpec(
+        id="hf_models",
+        name="Hugging Face Models API",
+        tier=0,
+        capabilities=("ai", "dev"),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="Open-weight AI model search ranked by downloads and likes",
+        weight=1.10,
+    ),
+    ProviderSpec(
+        id="hf_datasets",
+        name="Hugging Face Datasets API",
+        tier=0,
+        capabilities=("ai",),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="Open AI/ML benchmark & training dataset discovery",
+        weight=1.00,
+    ),
+    ProviderSpec(
+        id="lobsters",
+        name="Lobste.rs Tech Feed",
+        tier=0,
+        capabilities=("trends", "dev"),
+        free_quota="Unlimited public JSON ($0)",
+        highlight="Curated systems & engineering discussions complementing Hacker News",
+        weight=1.00,
+    ),
+    ProviderSpec(
+        id="hf_papers",
+        name="Hugging Face Papers API",
+        tier=0,
+        capabilities=("papers", "trends"),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="AI/ML paper search & daily trending papers with community upvotes",
+        weight=1.15,
     ),
     ProviderSpec(
         id="arxiv",
@@ -202,7 +323,34 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("papers",),
         free_quota="Unlimited official Atom API ($0)",
         highlight="Latest AI/CS preprints sorted by submission date",
-        weight=1.0,
+        weight=1.00,
+    ),
+    ProviderSpec(
+        id="openalex",
+        name="OpenAlex Scholarly API",
+        tier=0,
+        capabilities=("papers",),
+        free_quota="Official public academic JSON ($0)",
+        highlight="Broad academic paper index with citation counts and DOIs",
+        weight=0.92,
+    ),
+    ProviderSpec(
+        id="pubmed",
+        name="NIH PubMed Literature API",
+        tier=0,
+        capabilities=("papers",),
+        free_quota="Official NIH E-utilities ($0)",
+        highlight="Peer-reviewed biomedical & life-science research index",
+        weight=1.00,
+    ),
+    ProviderSpec(
+        id="crossref",
+        name="CrossRef DOI Works API",
+        tier=0,
+        capabilities=("papers",),
+        free_quota="Unlimited official JSON ($0)",
+        highlight="Peer-reviewed journal & conference DOI lookup (may 429 on shared IPs)",
+        weight=0.82,
     ),
     ProviderSpec(
         id="wikipedia",
@@ -211,20 +359,20 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("web_search",),
         free_quota="Unlimited official API ($0)",
         highlight="Fast factual background lookup in Chinese and English",
-        weight=0.8,
+        weight=0.85,
     ),
 
     # ---------- Tier 1: 1-minute FREE no-credit-card API Keys ----------
     ProviderSpec(
-        id="twitterapi_io",
-        name="TwitterAPI.io",
+        id="serper",
+        name="Serper (Google SERP)",
         tier=1,
-        capabilities=("x_search", "x_user", "trends"),
-        env_key="TWITTERAPI_IO_KEY",
-        signup_url="https://twitterapi.io/dashboard",
-        free_quota="10,000 credits free (no card, ~666 tweets, 0.2 QPS auto-throttled)",
-        highlight="Unlocks minute-level real-time X search, native min_faves filter & rock-solid user timelines",
-        weight=2.1,
+        capabilities=("x_search", "web_search"),
+        env_key="SERPER_API_KEY",
+        signup_url="https://serper.dev/api-key",
+        free_quota="2,500 free Google searches (no card)",
+        highlight="Sub-second real Google JSON index — highest site:x.com precision",
+        weight=1.85,
     ),
     ProviderSpec(
         id="monid_x_free",
@@ -233,9 +381,20 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("x_search", "web_search", "social"),
         env_key="MONID_API_KEY",
         signup_url="https://app.monid.ai/access/api-keys",
-        free_quota="200/day $0 free (X/Reddit/YouTube/TikTok) + 500/hr $0 TinyFish web + $1 bonus (no card)",
-        highlight="Unlocks $0 Google-indexed X posts with metrics, Reddit search, YouTube transcripts & TinyFish web",
-        weight=1.65,
+        free_quota="200/day $0 free (X/Reddit/YouTube) + 500/hr $0 TinyFish live web/X + $1 bonus (no card)",
+        highlight="Unlocks $0 Google-indexed X posts with metrics, fast TinyFish web/X search & Reddit",
+        weight=1.75,
+    ),
+    ProviderSpec(
+        id="tavily",
+        name="Tavily Official API",
+        tier=1,
+        capabilities=("x_search", "web_search"),
+        env_key="TAVILY_API_KEY",
+        signup_url="https://app.tavily.com/",
+        free_quota="1,000 searches/month recurring free (no card)",
+        highlight="Top-tier Chinese & English LLM-cleaned search results, zero 429 on shared IPs",
+        weight=1.70,
     ),
     ProviderSpec(
         id="exa",
@@ -247,28 +406,6 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         free_quota="$10/month recurring free credits (~2,500 searches, no card)",
         highlight="Monthly-resetting neural search with no shared-IP throttling",
         weight=1.65,
-    ),
-    ProviderSpec(
-        id="tavily",
-        name="Tavily Official API",
-        tier=1,
-        capabilities=("x_search", "web_search"),
-        env_key="TAVILY_API_KEY",
-        signup_url="https://app.tavily.com/",
-        free_quota="1,000 searches/month recurring free (no card)",
-        highlight="Top-tier Chinese & English LLM-cleaned search results, zero 429 on shared IPs",
-        weight=1.7,
-    ),
-    ProviderSpec(
-        id="serper",
-        name="Serper (Google SERP)",
-        tier=1,
-        capabilities=("x_search", "web_search"),
-        env_key="SERPER_API_KEY",
-        signup_url="https://serper.dev/api-key",
-        free_quota="2,500 free Google searches (no card)",
-        highlight="Sub-second real Google JSON index — highest site:x.com precision",
-        weight=1.8,
     ),
     ProviderSpec(
         id="firecrawl",
@@ -290,7 +427,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         signup_url="https://jina.ai/api-dashboard/key-manager",
         free_quota="10M free tokens (~1,000 searches/reads, no card)",
         highlight="Authenticated s.jina.ai search and r.jina.ai high-speed webpage reader",
-        weight=1.4,
+        weight=1.40,
     ),
     ProviderSpec(
         id="linkup",
@@ -304,6 +441,17 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         weight=1.35,
     ),
     ProviderSpec(
+        id="langsearch",
+        name="LangSearch AI Web Search",
+        tier=1,
+        capabilities=("x_search", "web_search"),
+        env_key="LANGSEARCH_API_KEY",
+        signup_url="https://langsearch.com/",
+        free_quota="Daily resetting free AI web search allowance (no card)",
+        highlight="Clean LLM summaries and global web/X recall with daily free quota",
+        weight=1.40,
+    ),
+    ProviderSpec(
         id="searxng",
         name="Self-Hosted SearXNG",
         tier=1,
@@ -314,9 +462,24 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         highlight="Optional private metasearch aggregator",
         weight=1.25,
     ),
+    ProviderSpec(
+        id="twitterapi_io",
+        name="TwitterAPI.io (Discontinued)",
+        tier=1,
+        capabilities=("x_search", "x_user", "trends"),
+        env_key="TWITTERAPI_IO_KEY",
+        signup_url="https://twitterapi.io/dashboard",
+        free_quota="Discontinued effective 2026-12-19 (HTTP 410)",
+        highlight="Service permanently discontinued; kept only for legacy compatibility",
+        weight=0.10,
+        status="discontinued",
+        notes="api.twitterapi.io permanently discontinued effective December 19, 2026.",
+    ),
 )
 
 CATALOG_BY_ID: dict[str, ProviderSpec] = {p.id: p for p in PROVIDER_CATALOG}
+DISCONTINUED_IDS: frozenset[str] = frozenset(p.id for p in PROVIDER_CATALOG if p.status == "discontinued")
 WEIGHT_MAP: dict[str, float] = {p.id: p.weight for p in PROVIDER_CATALOG}
-WEIGHT_MAP["monid_tinyfish_free"] = 1.55
+WEIGHT_MAP["monid_tinyfish_free"] = 1.60
+WEIGHT_MAP["monid_tinyfish_fetch"] = 1.35
 WEIGHT_MAP["monid_reddit_free"] = 1.25

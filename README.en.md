@@ -7,9 +7,9 @@ A stdlib-only Python tool for searching X (Twitter) and the web, and reading twe
 ### Highlights
 
 - **No X login or cookies**: Uses public and officially authorized API endpoints instead of browser extensions or session cookies, leaving your personal X account untouched.
-- **23 zero-key free channels out of the box**: Parallel fan-out across independent search, reader, and trend engines. Endpoints returning HTTP 429/503 enter a short cooldown and automatically rejoin once it expires.
-- **Silent X engagement enrichment**: Free web hits pointing to `x.com` posts are automatically deduplicated across mirror domains (`x.com`, `twitter.com`, `nitter`, `fxtwitter`) and enriched with real likes, retweets, bookmarks, views, and full text via `$0` FxEmbed.
-- **Optional free API keys**: Run `doctor` to see active zero-key channels plus 8 optional no-credit-card API keys (TwitterAPI.io, Monid, Exa, Tavily, Serper, Firecrawl, Jina, Linkup) and optional self-hosted SearXNG.
+- **38 zero-key free channels out of the box (X + General Web + AI Agent Research)**: Parallel fan-out with two-stage soft-deadline hedging across search (`Parallel MCP`, `Keenable`, `Exa`, `Firecrawl`, `Tavily`, `Bing RSS`, `You.com`, `DuckDuckGo Lite`), 7 anti-bot Markdown readers + GitHub/Wikipedia/HN fast paths, X mirrors, multi-engine news, dev/packages (`GitHub Repos & Issues`, `StackExchange`, `npm`, `Crates.io`, `Docker Hub`, `HN`, `Lobste.rs`), AI models/datasets (`Hugging Face Hub`), and papers (`HF Papers`, `arXiv`, `OpenAlex`, `PubMed`, `CrossRef`). Dynamic health weighting promotes reliable engines and sinks flaky ones automatically without discarding channels on transient 429s.
+- **Silent X engagement enrichment & Snowflake timestamps**: Free web hits pointing to `x.com` posts get instant 0ms Snowflake timestamps for exact `--hours` / `--sort latest` filtering, mirror deduplication, and silent `$0` FxEmbed / VxTwitter enrichment for real likes, retweets, bookmarks, views, and full text.
+- **Pure free or optional free-quota keys**: Works with zero keys by default; run `xsearch doctor` anytime to see 9 optional no-credit-card API quotas (Serper, Monid, Tavily, Exa, Firecrawl, LangSearch, Jina, Linkup, and self-hosted SearXNG).
 
 ---
 

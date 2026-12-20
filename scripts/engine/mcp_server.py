@@ -35,8 +35,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "scope": {"type": "string", "enum": ["all", "web", "news", "dev", "social", "papers"], "default": "all"},
+                "scope": {"type": "string", "enum": ["all", "web", "news", "dev", "social", "papers", "ai"], "default": "all"},
                 "lang": {"type": "string", "default": "zh"},
+                "cn": {"type": "boolean", "default": False, "description": "Strongly prioritize Chinese results"},
                 "freshness": {"type": "string", "enum": ["day", "week", "month", "year"]},
                 "limit": {"type": "integer", "default": 10},
                 "free_only": {"type": "boolean", "default": False},
@@ -147,6 +148,7 @@ def handle_mcp_request(req: dict[str, Any], orchestrator: SearchOrchestrator) ->
                     args["query"],
                     scope=str(args.get("scope", "all")),
                     lang=str(args.get("lang", "zh")),
+                    cn=bool(args.get("cn", False)),
                     freshness=args.get("freshness"),
                     limit=int(args.get("limit", 10)),
                     free_only=bool(args.get("free_only", False)),

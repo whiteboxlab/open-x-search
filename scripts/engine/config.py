@@ -19,6 +19,7 @@ MANAGED_KEYS: tuple[str, ...] = (
     "FIRECRAWL_API_KEY",
     "JINA_API_KEY",
     "LINKUP_API_KEY",
+    "LANGSEARCH_API_KEY",
     "SEARXNG_URL",
 )
 

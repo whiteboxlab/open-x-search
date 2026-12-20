@@ -1,14 +1,15 @@
 ---
 name: open-x-search
 description: >-
-  Zero-login, zero-cookie, multi-engine X (Twitter) and web meta-search engine
-  plus a webpage and X Article reader. Works out of the box with 23 zero-key
-  free channels (concurrent fan-out, automatic cooldown recovery, cross-source
-  deduplication, and silent X engagement enrichment) and optionally supports
-  free no-credit-card API keys. Use whenever searching X/Twitter, tracking X
-  accounts or trends, reading tweets/X Articles/comments, fetching clean
-  Markdown from any webpage, or gathering deduplicated web/news/tech/CN
-  hotlist intelligence without touching the user's browser account.
+  Zero-login, zero-cookie, multi-engine X (Twitter), general web, and AI
+  research meta-search engine plus a universal webpage and X Article reader.
+  Works out of the box with 38 zero-key free channels (concurrent fan-out,
+  dynamic health ranking, soft deadline hedging, Snowflake tweet timestamp
+  decoding, bot-wall reader failover, cross-source deduplication, and silent X
+  engagement enrichment) and optionally lets users claim 9 free no-credit-card
+  API quotas. Use whenever searching X/Twitter, general web, news, dev/code/packages,
+  AI models/datasets/papers, tracking X accounts or trends, reading tweets/X Articles/
+  HN threads/GitHub files/webpages as clean Markdown without touching browser cookies.
 ---
 
 # Open X Search
@@ -18,7 +19,7 @@ Zero-dependency Python (3.10+ stdlib only) search and reading tool for AI agents
 ## Core Principles for the Agent
 
 1. **Zero noise by default**: Never dump raw HTTP 429/503 errors or internal retry logs at the user unless they explicitly ask for diagnostics (`--verbose` or `doctor`). The script automatically runs channels in parallel, cools down rate-limited endpoints, and recovers them when cooldown expires.
-2. **Work first, suggest upgrades gently**: All 23 Tier 0 zero-key channels work immediately after installation. Always answer the user's search/read request first. Only if this is the user's first run, or they ask for minute-level recent X posts (`--hours 24 --min-likes 50`) without `TWITTERAPI_IO_KEY` configured, add a short one-line note pointing them to `doctor` or `references/free-keys-guide.md` to unlock free no-card upgrade keys.
+2. **Pure free first, let the user decide on optional free-quota keys**: All 38 Tier 0 zero-key channels work immediately after installation with zero signup. Always answer the user's search/read request first. On first run or when the user asks for higher recall/speed, briefly ask whether they prefer staying 100% zero-key free or want to claim 1–3 optional free no-credit-card API quotas (pointing them to `xsearch doctor` or `references/free-keys-guide.md`).
 3. **Always prefer `--json` when chaining analysis**: Parse structured JSON cleanly, cite original X/web URLs, and never invent engagement numbers.
 4. **Never expose secrets**: Keys are stored via `setup --set KEY=VALUE` in user config (or environment variables) and are automatically masked in output and errors.
 
@@ -43,18 +44,20 @@ python scripts/xsearch.py x "AI" --cn --hours 24 --min-likes 50 --limit 10
 python scripts/xsearch.py x "Claude Code" --free-only --limit 10
 ```
 
-### 2. Multi-Engine Web / News / Dev / Social / Papers Search (`search`)
+### 2. Multi-Engine Web / News / Dev / Social / Papers / AI Search (`search`)
 ```bash
-# Full web + news + HN + GitHub + Wikipedia fused & deduplicated
+# Full web + news + HN + GitHub + StackExchange + Wikipedia fused & deduplicated
 python scripts/xsearch.py search "OpenAI release" --scope all --limit 12
 
-# Narrow scope: web | news | dev | social | papers
-python scripts/xsearch.py search "AI agent tutorials" --cn --scope news --limit 10
+# Narrow scope: all | web | news | dev | social | papers | ai
+python scripts/xsearch.py search "OpenAI" --cn --scope news --limit 10
+python scripts/xsearch.py search "qwen reasoning" --scope ai --limit 8
 python scripts/xsearch.py search "multi-agent memory" --scope papers --limit 6
+python scripts/xsearch.py search "mcp server python" --scope dev --limit 8
 ```
 
 ### 3. Universal URL Reader (`read`, `thread`, `replies`)
-Automatically detects whether the URL is an X post/X Article (uses `$0` FxEmbed -> VxTwitter -> Syndication cascade) or a general webpage (cascades `markdown.new` -> `defuddle.md` -> `Exa web_fetch` -> `Jina` -> local HTML parser).
+Automatically detects X posts/X Articles (`$0` FxEmbed -> VxTwitter -> Syndication), fast-path structured sources (GitHub README & `/blob/` raw source, Wikipedia API full plaintext, Hacker News thread + top comments, arXiv `/pdf/` -> clean text), or general webpages (dynamically ranks `Parallel web_fetch`, `markdown.new`, `Firecrawl keyless scrape`, `defuddle.md`, `Exa web_fetch`, `Jina`, optional `Monid TinyFish fetch`, and local HTML parser — automatically failing over on Cloudflare/bot-wall challenge pages).
 
 ```bash
 python scripts/xsearch.py read "https://x.com/user/status/1234567890123456789"
@@ -83,17 +86,14 @@ python scripts/xsearch.py trends --source all --limit 8
 Run `doctor` when the user asks what search engines are enabled, why a filter returned few results, or how to upgrade for free without a credit card.
 
 ```bash
-# Instant offline status of all 23 Tier-0 free channels + 8 optional free keys (+ SearXNG)
+# Instant offline status of all 38 Tier-0 free channels + 9 active optional free-quota keys
 python scripts/xsearch.py doctor
 
-# Live-probe every channel with latency
+# Live-probe every channel with latency, item counts, and dynamic effective weights
 python scripts/xsearch.py doctor --live
 
 # Save optional free key locally (never stored inside the repo)
-python scripts/xsearch.py setup --set TWITTERAPI_IO_KEY=<key>
-
-# Check remaining TwitterAPI.io free/recharge credits ($0)
-python scripts/xsearch.py balance
+python scripts/xsearch.py setup --set MONID_API_KEY=<key>
 ```
 
 ### 7. Optional Stdio MCP Server Mode (`mcp`)
@@ -115,6 +115,6 @@ If the user wants MCP tool registration in Claude Desktop, Cursor, OpenCode, or 
 When a user installs this skill for the first time or asks how to get the best search quality:
 
 1. Run `xsearch doctor` (or `python scripts/xsearch.py doctor`) and summarize in plain language:
-   - **Already active out of the box**: 23 zero-key free channels covering X reading/articles/replies, multi-engine web + `site:x.com` search, webpage-to-Markdown reading, X trends, Chinese hotlists, Hacker News, GitHub, arXiv, and Wikipedia.
-   - **Recommended 1-minute free upgrades (no credit card required)**: Read [free-keys-guide.md](references/free-keys-guide.md) (Chinese) or [free-keys-guide.en.md](references/free-keys-guide.en.md) (English) and recommend only the 1-3 keys matching the user's goal (start with `TWITTERAPI_IO_KEY` for real-time X + `MONID_API_KEY` for 200/day free social & 500/hr TinyFish + `TAVILY_API_KEY` or `EXA_API_KEY` for recurring monthly web credits).
+   - **Pure zero-key free mode (already active)**: 38 zero-key free channels covering X search/reading/articles/replies, proxy-resilient general web search (`Parallel MCP`, `Keenable`, `Exa`, `Firecrawl`, `Tavily`, `Bing RSS`), 7 anti-bot webpage-to-Markdown readers + GitHub/Wikipedia/HN fast paths, multi-engine news, dev/code/packages (`GitHub Repos & Issues`, `StackExchange`, `npm`, `Crates.io`, `Docker Hub`, `HN`, `Lobste.rs`), AI models/datasets (`Hugging Face Hub`), and academic papers (`HF Papers`, `arXiv`, `OpenAlex`, `PubMed`, `CrossRef`).
+   - **Optional free no-credit-card quotas (user's choice)**: Read [free-keys-guide.md](references/free-keys-guide.md) (Chinese) or [free-keys-guide.en.md](references/free-keys-guide.en.md) (English) and let the user choose whether to stay 100% zero-key or claim 1–3 free quotas (`SERPER_API_KEY`, `MONID_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`, `LANGSEARCH_API_KEY`, etc.).
 2. Let the user run interactive `xsearch setup` (hidden prompt, leaves no shell history), or set an OS environment variable, or pass `xsearch setup --set KEY=VALUE`.

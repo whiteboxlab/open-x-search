@@ -7,9 +7,9 @@
 ### 核心特点
 
 - **不登录 X 账号**：全程走公开与官方授权接口，不读写浏览器 Cookie、也不挂浏览器扩展，不会牵连个人 X 账号。
-- **23 个免配置免费通道开箱可用**：搜索时后台并发请求多路引擎，单路遇到 429/503 会自动短暂冷却并在到期后恢复，某一家限流时其余引擎会继续补位。
-- **免费搜 X 也能带点赞和浏览数**：对免费搜索引擎捞出的 `x.com` 推文链接，后台自动并发调 `$0` `FxEmbed` 静默补齐正文、X Article 长文标题、点赞、转发、收藏与浏览数，再按跨源 RRF 去重排序。
-- **按需配免费 Key**：运行 `doctor` 可查看各通道当前状态，以及哪些免绑卡的免费 Key 可以补充，配好后自动接入。
+- **38 个免配置免费通道开箱可用（覆盖 X + 通用全网 + AI Agent 检索）**：搜索时后台并发请求多路引擎并带双档软截止防慢源拖尾；按真实成功率与延迟动态调整权重和排序（抗代理稳源自动排前，波动或 429 渠道短暂冷却并自动靠后兜底，不轻删渠道）。
+- **免费搜 X 带点赞、浏览与精确时间窗**：对免费引擎捞出的 `x.com` 推文自动用 Snowflake ID 零耗时解码精确发布时间，先按 `--hours` 预筛再并发调 `$0` `FxEmbed` / `VxTwitter` 补齐正文、X Article 长文标题、点赞、转发、收藏与浏览数，跨源去重排序。
+- **纯免费与免绑卡免费额度自由选**：不配任何 Key 就能全功能跑通；想进一步拉高 Google 索引精准度或避开共享 IP 限流，跑一次 `xsearch doctor` 就能看到 9 个可选免绑卡免费 Key，按需自选配置。
 
 ---
 
@@ -73,28 +73,30 @@ Found 3 deduplicated results for 'Nano Banana 3' (7754ms)
 
 ---
 
-## 通道一览（23 个零配置免费通道 + 8 个免绑卡 Key + 可选 SearXNG）
+## 通道一览（38 个零配置免费通道 + 9 个可选免绑卡 Key）
 
 ### 开箱即用（免注册、免 Key）
 
-| 能力 | 内置免费通道 | 说明 |
+| 能力 | 内置免费通道（按抗代理稳定性排序） | 说明 |
 | :--- | :--- | :--- |
-| **X / 全网融合搜索** | Keenable Public JSON、Exa Hosted MCP、Bing RSS、DuckDuckGo Lite、You.com Free MCP、Tavily Keyless、Firecrawl Keyless MCP | 多引擎并发查询 + 限流自动冷却恢复 + 跨源 URL 去重（自动折叠 `x.com` / `twitter.com` / `nitter` / `fxtwitter` 重复链接） |
-| **读 X 推文 / 长文 / 评论** | FxEmbed (v1 + thread + conversation)、VxTwitter、X Official Syndication | 免费读单帖全文、完整 **X Article 长文**、串推与评论区，自动给搜索结果补齐赞/藏/浏览数据 |
-| **读任意网页转 Markdown** | GitHub Raw README、markdown.new、defuddle.md、Exa `web_fetch_exa`、Jina Reader、本地 HTML 提取器 | 公开新闻、博客、GitHub 仓库与技术文档自动级联提取正文，自带 SSRF 内网地址防护 |
-| **热搜与垂类情报** | Trends24 / GetDayTrends（X 全球与多国热搜）、Google News RSS、NewsNow（微博/知乎/V2EX/IT 之家等）、Hacker News 头条、GitHub、arXiv、Wikipedia | 一条命令汇总海外与中文热榜 |
+| **X / 通用全网融合搜索** | Parallel Hosted MCP、Keenable Public JSON、Exa Hosted MCP、Firecrawl Keyless MCP、Tavily Keyless、Bing RSS、You.com Free MCP、DuckDuckGo Lite | 多引擎并发查询 + 软截止防拖尾 + 关键词相关性加权 + 动态权重重排 + 跨源 URL 去重（自动折叠 `x.com` / `twitter.com` / `nitter` / `fxtwitter` 及 `?lang=` 重复链接） |
+| **读 X 推文 / 长文 / 评论** | FxEmbed (v1 + thread + conversation)、VxTwitter、Nitter RSS Pool、X Official Syndication | 免费读单帖全文、完整 **X Article 长文**、串推与评论区，自动给搜索结果补齐赞/藏/浏览数据 |
+| **通用网页与专属快读** | GitHub README & `/blob/` 源码直读、Wikipedia 全文 API、Hacker News 讨论树 API、arXiv `/pdf/` 自动转正文、Parallel `web_fetch`、markdown.new、Firecrawl Keyless Scrape、defuddle.md、Exa `web_fetch_exa`、Jina Reader、本地 HTML 提取器 | 动态健康级联提取正文，内置 Cloudflare / 验证码盾页面识别自动切源，自带 SSRF 内网防护 |
+| **开发、AI 与学术情报** | GitHub Repos & Issues、StackExchange、npm、Crates.io、Docker Hub、Hugging Face（Models / Datasets / Papers）、arXiv、OpenAlex、PubMed、CrossRef、Hacker News、Lobste.rs、Wikipedia | 支持 `--scope dev` / `ai` / `papers` 垂直聚合与 arXiv/HF 跨源论文去重 |
+| **新闻与全球热榜** | Google News RSS + 多源中文/英文新闻融合、Trends24 / GetDayTrends（X 多国热搜）、NewsNow（微博/知乎/V2EX/IT 之家等） | 支持 `--cn` 中文强偏置，一条命令汇总海外与中文热榜 |
 
-> **阅读边界说明**：公开网页、X 推文、X Article 长文、掘金、GitHub、博客、维基和 arXiv 均可直接提取正文；强登录墙或付费墙站点（如知乎、微信公众号、付费媒体）无法通过无登录 HTTP 直接获取。
+> **阅读边界说明**：公开网页、X 推文、X Article 长文、GitHub 仓库与源码、维基、HN 讨论树、博客和论文均可直接提取正文；强登录墙或付费墙站点（如知乎、微信公众号、付费媒体）无法通过无登录 HTTP 直接获取。
 
-### 1 分钟免绑卡升级（可选，配哪个亮哪个）
+### 1 分钟免绑卡免费额度（可选，按需自选）
 
 详细领取链接和额度见 [references/free-keys-guide.md](references/free-keys-guide.md)（[English Guide](references/free-keys-guide.en.md)）：
 
-- **`TWITTERAPI_IO_KEY`**：免绑卡送 10,000 credits（约 666 条），解锁分钟级实时 X 搜索、原生 `min_faves` 高赞过滤和稳定追踪博主时间线（内置 5.2s 免费档限速保护）。
-- **`MONID_API_KEY`**：免绑卡送 `$1.00` 余额，免费档提供每天 200 次（X / Reddit / YouTube 字幕 / TikTok）与每小时 500 次 TinyFish 全网搜。
-- **`EXA_API_KEY` / `TAVILY_API_KEY` / `FIRECRAWL_API_KEY`**：均免绑卡，每月自动重置免费额度。
-- **`SERPER_API_KEY` / `JINA_API_KEY` / `LINKUP_API_KEY`**：均免绑卡送一次性起步额度（2,500–4,000 次）。
+- **`SERPER_API_KEY`**：免绑卡送 2,500 次原生 Google JSON，`<0.5s` 返回真实 Google 索引，`site:x.com` 准确度极高。
+- **`MONID_API_KEY`**：免绑卡送 `$1.00` 余额，免费档提供每天 200 次（X / Reddit / YouTube 字幕 / TikTok）、每小时 500 次 TinyFish 全网与 X 搜索，以及每天 1,000 个 URL 的 TinyFish 真浏览器转 Markdown 阅读。
+- **`TAVILY_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `LANGSEARCH_API_KEY`**：均免绑卡，按日或按月自动重置免费额度。
+- **`JINA_API_KEY` / `LINKUP_API_KEY`**：均免绑卡送一次性起步额度（1,000–4,000 次）。
 - **`SEARXNG_URL`**（可选自建）：指向你的私人 SearXNG 实例地址。
+- 注：`TwitterAPI.io` 已于 2026-12-19 官方永久停服（`HTTP 410`），引擎已自动隔离跳过不再推荐。
 
 ---
 

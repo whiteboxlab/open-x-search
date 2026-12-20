@@ -21,6 +21,7 @@ from .http_client import (
 )
 from .models import SearchError, SearchItem
 
+PARALLEL_MCP_URL = "https://mcp.parallel.ai/mcp"
 KEENABLE_PUBLIC_URL = "https://api.keenable.ai/v1/search/public"
 EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 YOU_MCP_URL = "https://api.you.com/mcp/free"
@@ -30,7 +31,40 @@ FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1/search"
 EXA_API_URL = "https://api.exa.ai/search"
 SERPER_API_URL = "https://google.serper.dev/search"
 LINKUP_API_URL = "https://api.linkup.so/v1/search"
+LANGSEARCH_API_URL = "https://api.langsearch.com/v1/web-search"
 MONID_API_BASE = "https://api.monid.ai"
+
+
+_NOISE_URL_RE = re.compile(
+    r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/i/(?:jf/onboarding|flow/login|redirect)\b",
+    re.I,
+)
+
+
+def _is_noise_url(url: str) -> bool:
+    return bool(_NOISE_URL_RE.match((url or "").strip()))
+
+
+def _extract_firecrawl_rows(parsed: Any) -> list[dict[str, Any]]:
+    """Support both Firecrawl v2 nested `data.{web,news}` dicts and legacy `data` list payloads."""
+    if isinstance(parsed, list):
+        return [r for r in parsed if isinstance(r, dict)]
+    if not isinstance(parsed, dict):
+        return []
+    data = parsed.get("data")
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        rows: list[dict[str, Any]] = []
+        for key in ("web", "news", "results"):
+            part = data.get(key)
+            if isinstance(part, list):
+                rows.extend(r for r in part if isinstance(r, dict))
+        return rows
+    results = parsed.get("results")
+    if isinstance(results, list):
+        return [r for r in results if isinstance(r, dict)]
+    return []
 
 
 def _make_item(source: str, title: str, url: str, snippet: str = "", published: str = "") -> SearchItem:
@@ -63,6 +97,70 @@ def _make_item(source: str, title: str, url: str, snippet: str = "", published: 
 # ==================== TIER 0: ZERO-KEY CHANNELS ====================
 
 
+def search_parallel_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
+    """Parallel hosted keyless MCP (web_search) — fast proxy-resilient EN/CN & site:x.com JSON search."""
+    m_after = re.search(r"\bafter:(\d{4}-\d{2}-\d{2})\b", query, re.I)
+    objective = (
+        f"Recent results published on or after {m_after.group(1)}: {query[:240]}"
+        if m_after
+        else query[:300]
+    )
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "web_search",
+            "arguments": {
+                "objective": objective,
+                "search_queries": [query[:260]],
+            },
+        },
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        PARALLEL_MCP_URL,
+        method="POST",
+        body=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "User-Agent": UA_PY,
+        },
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res_obj = obj.get("result") or {}
+    content = res_obj.get("content") or []
+    txt_all = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+    if res_obj.get("isError"):
+        code = 429 if ("rate" in txt_all.lower() or "limit" in txt_all.lower()) else 503
+        raise SearchError(txt_all[:180] or "Parallel MCP error", code=code)
+    out: list[SearchItem] = []
+    try:
+        parsed = json.loads(txt_all) if txt_all else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    rows = parsed.get("results") or [] if isinstance(parsed, dict) else []
+    for r in rows[:limit]:
+        if not isinstance(r, dict):
+            continue
+        u = str(r.get("url") or "").strip()
+        if not u or _is_noise_url(u):
+            continue
+        excerpts = r.get("excerpts") or []
+        snip = " ".join(str(x).strip() for x in excerpts if x) if isinstance(excerpts, list) else str(excerpts or "")
+        out.append(
+            _make_item(
+                "parallel_free",
+                r.get("title") or "",
+                u,
+                snip,
+                r.get("publish_date") or "",
+            )
+        )
+    return out
+
+
 def search_keenable(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
     """Official keyless public JSON search API (no HTML scraping)."""
     body = json.dumps({"query": query, "max_results": max(1, min(limit, 20))}).encode("utf-8")
@@ -82,7 +180,7 @@ def search_keenable(query: str, *, limit: int = 10, req_fn=http_request, timeout
     rows = data.get("results") or []
     out: list[SearchItem] = []
     for r in rows[:limit]:
-        if not isinstance(r, dict) or not r.get("url"):
+        if not isinstance(r, dict) or not r.get("url") or _is_noise_url(str(r.get("url"))):
             continue
         out.append(
             _make_item(
@@ -127,7 +225,7 @@ def search_exa_free(query: str, *, limit: int = 10, req_fn=http_request, timeout
             um = re.search(r"^URL:\s*(\S+)$", blk, re.M)
             dm = re.search(r"^Published Date:\s*(.+)$", blk, re.M)
             txm = re.search(r"^Text:\s*([\s\S]+)$", blk, re.M)
-            if um:
+            if um and not _is_noise_url(um.group(1).strip()):
                 out.append(
                     _make_item(
                         "exa_free",
@@ -154,7 +252,7 @@ def search_bing_rss(query: str, *, limit: int = 10, req_fn=http_request, timeout
         link = (elem.findtext("link") or "").strip()
         desc = elem.findtext("description") or ""
         pub = elem.findtext("pubDate") or ""
-        if link:
+        if link and not _is_noise_url(link):
             out.append(_make_item("bing_rss", title, link, desc, pub))
     return out
 
@@ -189,7 +287,7 @@ def search_ddg_lite(query: str, *, limit: int = 10, req_fn=http_request, timeout
                 link = qs["uddg"][0]
         if link.startswith("//"):
             link = "https:" + link
-        if not link.startswith("http"):
+        if not link.startswith("http") or _is_noise_url(link):
             continue
         title = re.sub(r"<[^>]+>", "", raw_title).strip()
         snip = re.sub(r"<[^>]+>", "", snippets[idx]).strip() if idx < len(snippets) else ""
@@ -296,10 +394,19 @@ def search_firecrawl_keyless(query: str, *, limit: int = 8, req_fn=http_request,
     out: list[SearchItem] = []
     try:
         parsed = json.loads(txt_all)
-        rows = parsed.get("data") or parsed.get("results") or (parsed if isinstance(parsed, list) else [])
+        rows = _extract_firecrawl_rows(parsed)
         for r in rows[:limit]:
-            if isinstance(r, dict) and r.get("url"):
-                out.append(_make_item("firecrawl_keyless", r.get("title") or "", r["url"], r.get("description") or r.get("markdown") or ""))
+            u = str(r.get("url") or "").strip()
+            if u and not _is_noise_url(u):
+                out.append(
+                    _make_item(
+                        "firecrawl_keyless",
+                        r.get("title") or "",
+                        u,
+                        r.get("description") or r.get("markdown") or r.get("snippet") or "",
+                        r.get("publishedDate") or r.get("date") or "",
+                    )
+                )
     except json.JSONDecodeError:
         pass
     return out
@@ -404,12 +511,12 @@ def search_monid_x_free(query: str, *, limit: int = 10, after_date: str | None =
 
 
 def search_monid_tinyfish_free(query: str, *, limit: int = 10, req_fn=http_request) -> list[SearchItem]:
-    """Monid tinyfish /free/search ($0/call, 500/hour free live web search)."""
-    out_data = monid_run("tinyfish", "/free/search", {"query": query[:400]}, req_fn=req_fn)
+    """Monid tinyfish /free/search ($0/call, 500/hour free live web & site:x.com search)."""
+    out_data = monid_run("tinyfish", "/free/search", {"queryParams": {"query": query[:400]}}, req_fn=req_fn)
     rows = out_data.get("results") or out_data.get("data") or (out_data if isinstance(out_data, list) else [])
     items: list[SearchItem] = []
     for r in rows[:limit]:
-        if isinstance(r, dict) and r.get("url"):
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r["url"])):
             items.append(
                 _make_item(
                     "monid_tinyfish_free",
@@ -502,10 +609,11 @@ def search_firecrawl_key(query: str, *, limit: int = 10, req_fn=http_request, ti
         secrets=(key,),
     )
     data = json.loads(raw.decode("utf-8", "replace"))
+    rows = _extract_firecrawl_rows(data)
     return [
         _make_item("firecrawl", r.get("title") or "", r.get("url") or "", r.get("description") or r.get("markdown") or "")
-        for r in (data.get("data") or [])[:limit]
-        if isinstance(r, dict) and r.get("url")
+        for r in rows[:limit]
+        if r.get("url") and not _is_noise_url(str(r.get("url")))
     ]
 
 
@@ -546,4 +654,33 @@ def search_linkup_key(query: str, *, limit: int = 10, req_fn=http_request, timeo
         _make_item("linkup", r.get("name") or r.get("title") or "", r.get("url") or "", r.get("content") or "")
         for r in (data.get("results") or [])[:limit]
         if isinstance(r, dict) and r.get("url")
+    ]
+
+
+def search_langsearch_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
+    """LangSearch official AI web search API (free daily no-card tier)."""
+    key = get_secret("LANGSEARCH_API_KEY")
+    if not key:
+        raise SearchError("LANGSEARCH_API_KEY not configured.", code=401)
+    body = json.dumps({"query": query, "summary": True, "count": max(1, min(limit, 10))}).encode("utf-8")
+    _, _, raw = req_fn(
+        LANGSEARCH_API_URL,
+        method="POST",
+        body=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    web_pages = ((data.get("data") or {}).get("webPages") or {}).get("value") or []
+    return [
+        _make_item(
+            "langsearch",
+            r.get("name") or r.get("title") or "",
+            r.get("url") or "",
+            r.get("summary") or r.get("snippet") or "",
+            r.get("datePublished") or "",
+        )
+        for r in web_pages[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
     ]

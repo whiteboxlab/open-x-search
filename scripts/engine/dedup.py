@@ -33,14 +33,83 @@ TRACKING_PARAMS = {
     "mc_cid",
     "mc_eid",
     "si",
+    "mx",
 }
+TWITTER_SNOWFLAKE_EPOCH_MS = 1288834974657
+
+
+def tweet_id_to_timestamp(tweet_id: str) -> float | None:
+    """Decode exact Unix creation timestamp from a 64-bit Twitter/X Snowflake ID in 0ms."""
+    raw = (tweet_id or "").strip()
+    if not raw.isdigit():
+        return None
+    val = int(raw)
+    # Pre-Snowflake IDs (< ~2010-11, < 10^14) do not encode timestamps
+    if val < 100_000_000_000_000:
+        return None
+    ms = (val >> 22) + TWITTER_SNOWFLAKE_EPOCH_MS
+    ts = ms / 1000.0
+    # Sanity bounds: between 2010-01-01 and 2045-01-01
+    if 1262304000.0 <= ts <= 2366841600.0:
+        return ts
+    return None
+
+
+def tweet_id_to_iso(tweet_id: str) -> str:
+    ts = tweet_id_to_timestamp(tweet_id)
+    if ts is None:
+        return ""
+    return datetime.fromtimestamp(ts, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+ARXIV_ID_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:arxiv\.org/(?:abs|pdf|html)|huggingface\.co/papers)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?(?:[/?#].*)?$",
+    re.I,
+)
+WORD_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_.\-]{1,}", re.I)
+CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+
+def _extract_query_terms(query: str) -> list[str]:
+    """Extract normalized EN words and CJK bigrams/phrases for lightweight relevance scoring."""
+    raw = (query or "").strip().lower()
+    if not raw:
+        return []
+    # Strip search operators like site:x.com, from:user, lang:zh
+    cleaned = re.sub(r"\b[a-z_]+:\S+", " ", raw)
+    terms: list[str] = []
+    stop = {"the", "and", "for", "with", "from", "that", "this", "what", "how", "are", "was", "were", "site", "com"}
+    for w in WORD_TOKEN_RE.findall(cleaned):
+        if len(w) >= 2 and w not in stop:
+            terms.append(w)
+    for run in CJK_RUN_RE.findall(cleaned):
+        terms.append(run)
+        if len(run) > 2:
+            for i in range(len(run) - 1):
+                terms.append(run[i : i + 2])
+    return list(dict.fromkeys(terms))[:16]
+
+
+def _query_relevance_multiplier(item: SearchItem, terms: list[str]) -> float:
+    if not terms:
+        return 1.0
+    title_l = (item.title or "").lower()
+    body_l = f"{title_l} {(item.snippet or '').lower()} {(item.url or '').lower()}"
+    title_hits = sum(1 for t in terms if t in title_l)
+    body_hits = sum(1 for t in terms if t in body_l)
+    if body_hits == 0:
+        return 0.72
+    cov = body_hits / len(terms)
+    title_cov = title_hits / len(terms)
+    return min(1.32, 0.90 + 0.24 * cov + 0.22 * title_cov)
 
 
 def canonicalize_url(url: str) -> tuple[str, str]:
     """Return (canonical_url, dedup_key).
 
     Normalizes all X / Twitter / FxTwitter / VxTwitter / Nitter status URLs into a
-    single canonical tweet key (`tweet:<id>`) so cross-engine duplicates always collapse.
+    single canonical tweet key (`tweet:<id>`) and collapses arXiv + Hugging Face
+    paper URLs into `arxiv:<id>` so cross-engine duplicates always merge cleanly.
     """
     raw = (url or "").strip()
     if not raw:
@@ -51,6 +120,11 @@ def canonicalize_url(url: str) -> tuple[str, str]:
         handle, tid = parsed_x
         norm_url = f"https://x.com/{handle}/status/{tid}" if handle else f"https://x.com/i/status/{tid}"
         return norm_url, f"tweet:{tid}"
+
+    m_arxiv = ARXIV_ID_RE.match(raw)
+    if m_arxiv:
+        aid = m_arxiv.group(1)
+        return raw, f"arxiv:{aid}"
 
     p = urllib.parse.urlsplit(raw)
     scheme = (p.scheme or "https").lower()
@@ -63,9 +137,10 @@ def canonicalize_url(url: str) -> tuple[str, str]:
         netloc = "x.com"
 
     path = p.path.rstrip("/") or ""
-    # Preserve meaningful query params (e.g. YouTube ?v=xxx), drop tracking params
+    # Preserve meaningful query params (e.g. YouTube ?v=xxx), drop tracking params (and X ?lang= locale dupes)
     q_pairs = urllib.parse.parse_qsl(p.query, keep_blank_values=False)
-    clean_q = [(k, v) for k, v in q_pairs if k.lower() not in TRACKING_PARAMS]
+    drop = TRACKING_PARAMS | ({"lang", "hl", "gl"} if netloc == "x.com" else set())
+    clean_q = [(k, v) for k, v in q_pairs if k.lower() not in drop]
     clean_q.sort()
     query = urllib.parse.urlencode(clean_q)
     norm_url = urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
@@ -88,9 +163,12 @@ def fuse_and_deduplicate(
     weights: dict[str, float] | None = None,
     rrf_k: float = 30.0,
     prefer_x: bool = False,
+    prefer_cn: bool = False,
+    query: str = "",
 ) -> list[SearchItem]:
-    """Deduplicate items across multiple engines and rank with weighted RRF + engagement bonus."""
+    """Deduplicate items across multiple engines and rank with weighted RRF + relevance + engagement."""
     w_map = weights or {}
+    q_terms = _extract_query_terms(query)
     merged: dict[str, SearchItem] = {}
     scores: dict[str, float] = {}
 
@@ -108,12 +186,14 @@ def fuse_and_deduplicate(
 
             if key not in merged:
                 item.canonical_url = norm_url
-                # Upgrade mirror/nitter URL to clean x.com URL
+                # Upgrade mirror/nitter URL to clean x.com URL and populate exact Snowflake timestamp if missing
                 if key.startswith("tweet:"):
                     item.url = norm_url
                     item.kind = "x"
                     if not item.tweet_id:
                         item.tweet_id = key.split(":", 1)[1]
+                    if not item.published and item.tweet_id:
+                        item.published = tweet_id_to_iso(item.tweet_id)
                 item.sources = [channel_id] if not item.sources else list(dict.fromkeys(item.sources + [channel_id]))
                 if not item.source:
                     item.source = channel_id
@@ -150,9 +230,16 @@ def fuse_and_deduplicate(
         # Cross-source corroboration bonus
         if len(item.sources) >= 2:
             base *= 1.0 + 0.12 * min(len(item.sources) - 1, 3)
+        # Lightweight query-term relevance alignment (prevents off-topic high-star drift)
+        if q_terms:
+            base *= _query_relevance_multiplier(item, q_terms)
         # X-focused mode boosts genuine X posts and high-engagement posts
         if prefer_x and item.kind == "x":
             base *= 1.25
+        # Explicit Chinese preference boosts CJK items without dropping zero-CN fallbacks completely
+        if prefer_cn:
+            blob = f"{item.title} {item.snippet}"
+            base *= 1.38 if CJK_RE.search(blob) else 0.72
         if item.likes is not None and item.likes > 0:
             base += 0.008 * math.log10(item.likes + 1.0)
         if item.views is not None and item.views > 0:
@@ -164,12 +251,42 @@ def fuse_and_deduplicate(
     return ranked
 
 
-def parse_published_timestamp(published: str) -> float | None:
-    """Parse ISO-8601 or Twitter RFC-2822 date strings into Unix epoch seconds."""
+RELATIVE_AGE_RE = re.compile(
+    r"^\s*(\d+)\s+(sec(?:ond)?s?|min(?:ute)?s?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\s+ago\s*$",
+    re.I,
+)
+
+
+def parse_published_timestamp(published: str, *, now_ts: float | None = None) -> float | None:
+    """Parse ISO-8601, Twitter RFC-2822, YYYY-MM-DD, or relative age strings ('2 days ago')."""
     raw = (published or "").strip()
     if not raw:
         return None
-    # ISO-8601 (e.g. 2026-12-08T17:05:19.000Z or 2026-12-08T17:05:19)
+    low = raw.lower()
+    now = now_ts if now_ts is not None else time.time()
+    if low in ("just now", "today"):
+        return now
+    if low == "yesterday":
+        return now - 86400.0
+    m_rel = RELATIVE_AGE_RE.match(low)
+    if m_rel:
+        val = int(m_rel.group(1))
+        unit = m_rel.group(2)
+        if unit.startswith("sec"):
+            return now - val
+        if unit.startswith("min"):
+            return now - val * 60
+        if unit.startswith("h"):
+            return now - val * 3600
+        if unit.startswith("d"):
+            return now - val * 86400
+        if unit.startswith("w"):
+            return now - val * 7 * 86400
+        if unit.startswith("mo"):
+            return now - val * 30 * 86400
+        if unit.startswith("y"):
+            return now - val * 365 * 86400
+    # ISO-8601 or YYYY-MM-DD (e.g. 2026-12-08T17:05:19.000Z or 2026-12-19)
     try:
         iso = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
         dt = datetime.fromisoformat(iso)
@@ -214,8 +331,14 @@ def filter_items(
             if not CJK_RE.search(blob):
                 continue
         if cutoff is not None:
-            pub_ts = parse_published_timestamp(it.published)
-            if pub_ts is not None and pub_ts < cutoff:
+            pub_ts = parse_published_timestamp(it.published, now_ts=now)
+            if pub_ts is None and it.tweet_id:
+                pub_ts = tweet_id_to_timestamp(it.tweet_id)
+            if pub_ts is not None:
+                if pub_ts < cutoff:
+                    continue
+            elif x_only:
+                # Never let undated non-Snowflake X stubs bypass an explicit --hours window
                 continue
         out.append(it)
         if len(out) >= limit:

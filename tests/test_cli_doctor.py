@@ -51,7 +51,7 @@ class TestConfigAndDoctorCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             hs = HealthStore(Path(td) / "health.json")
             rep = build_doctor_report(health=hs, live=False)
-            self.assertGreaterEqual(rep["summary"]["tier0_total"], 22)
+            self.assertGreaterEqual(rep["summary"]["tier0_total"], 30)
             self.assertGreaterEqual(rep["summary"]["tier1_total"], 9)
             txt = format_doctor_text(rep)
             self.assertIn("Tier 0: Zero-Key Free Channels", txt)
@@ -89,7 +89,7 @@ class TestConfigAndDoctorCLI(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             cfg = Path(td) / "config.json"
-            answers = iter(["99", "abc", "5", ""])
+            answers = iter(["99", "abc", "1", ""])
             secret_val = "serper_hidden_" + "xyz987654321"
             printed: list[str] = []
 
@@ -119,7 +119,7 @@ class TestConfigAndDoctorCLI(unittest.TestCase):
                 {"query": "AI", "elapsed_ms": 120, "items": [{"title": "T", "url": "https://example.com", "snippet": "S"}]},
                 show_first_run_tip=True,
             )
-        self.assertIn("23 zero-key free channels", buf_ok.getvalue())
+        self.assertIn("zero-key free channels are active", buf_ok.getvalue())
 
 
 if __name__ == "__main__":

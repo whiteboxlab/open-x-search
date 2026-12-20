@@ -7,6 +7,7 @@ import re
 import time
 from html.parser import HTMLParser
 
+from .catalog import WEIGHT_MAP
 from .config import get_secret
 from .health import HealthStore
 from .http_client import (
@@ -20,7 +21,7 @@ from .http_client import (
     try_extract_tweet_id,
 )
 from .models import ReadDocument, SearchError
-from .providers_web import EXA_MCP_URL
+from .providers_web import EXA_MCP_URL, FIRECRAWL_MCP_URL, PARALLEL_MCP_URL, monid_run
 from .providers_x import read_x_post
 
 
@@ -69,11 +70,125 @@ class _SimpleHTMLTextExtractor(HTMLParser):
         return title, re.sub(r"\n{3,}", "\n\n", cleaned)
 
 
+_BOT_WALL_PHRASES = (
+    "just a moment...",
+    "attention required! | cloudflare",
+    "verify you are human",
+    "enable javascript and cookies to continue",
+    "checking your browser before accessing",
+    "making sure you're not a bot",
+    "cf-browser-verification",
+    "ddos-guard",
+    "please stand by, while we are checking your browser",
+)
+
+
+def _is_bot_wall_content(title: str, body: str) -> bool:
+    """Detect Cloudflare/Turnstile/bot-challenge interstitial pages masquerading as HTTP 200 content."""
+    if len(body or "") > 3200:
+        return False
+    low = f"{title or ''}\n{body or ''}".lower()
+    if any(p in low for p in _BOT_WALL_PHRASES):
+        return True
+    if "cloudflare" in low and ("ray id" in low or "security check" in low or "blocked" in low):
+        return True
+    return False
+
+
 def _trim_doc(doc: ReadDocument, max_chars: int) -> ReadDocument:
     if max_chars > 0 and len(doc.content) > max_chars:
         doc.content = doc.content[:max_chars].rstrip() + f"\n\n... [truncated at {max_chars} chars]"
         doc.truncated = True
     return doc
+
+
+def _read_parallel_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Parallel hosted keyless MCP (web_fetch) — sub-second clean Markdown extraction."""
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "web_fetch", "arguments": {"urls": [url]}},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        PARALLEL_MCP_URL,
+        method="POST",
+        body=payload,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res = obj.get("result") or {}
+    content = res.get("content") or []
+    txt = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+    if res.get("isError") or not txt:
+        code = 429 if ("rate" in txt.lower() or "limit" in txt.lower()) else 503
+        raise SearchError(txt[:160] or "Parallel web_fetch failed", code=code)
+    parsed = json.loads(txt)
+    rows = parsed.get("results") or [] if isinstance(parsed, dict) else []
+    if not rows or not isinstance(rows[0], dict):
+        raise SearchError("Parallel web_fetch returned empty results", code=502)
+    row = rows[0]
+    excerpts = row.get("excerpts") or []
+    body = "\n\n".join(str(x).strip() for x in excerpts if x) if isinstance(excerpts, list) else str(row.get("full_content") or excerpts or "")
+    body = sanitize_text(body).strip()
+    if len(body) < 40:
+        raise SearchError("Parallel web_fetch returned too little content", code=502)
+    title = sanitize_text(row.get("title") or "").strip() or url
+    return ReadDocument(url=url, title=title, content=body, source="parallel_fetch", kind="web")
+
+
+def _read_firecrawl_scrape(url: str, *, req_fn=http_request, timeout: float = 18.0) -> ReadDocument:
+    """Firecrawl keyless MCP (firecrawl_scrape) — anti-bot Markdown scraping with zero API key."""
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "firecrawl_scrape", "arguments": {"url": url, "formats": ["markdown"]}},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        FIRECRAWL_MCP_URL,
+        method="POST",
+        body=payload,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res = obj.get("result") or {}
+    content = res.get("content") or []
+    txt = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+    if res.get("isError") or "anonymous keyless access is unavailable" in txt.lower() or "rate limit" in txt.lower():
+        raise SearchError(txt[:160] or "Firecrawl keyless scrape unavailable", code=429)
+    title = ""
+    body = txt
+    try:
+        parsed = json.loads(txt)
+        if isinstance(parsed, dict):
+            data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+            body = str(data.get("markdown") or data.get("content") or "")
+            meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+            title = str(meta.get("title") or data.get("title") or "")
+    except json.JSONDecodeError:
+        pass
+    body = sanitize_text(body).strip()
+    if len(body) < 40:
+        raise SearchError("Firecrawl scrape returned too little content", code=502)
+    return ReadDocument(url=url, title=sanitize_text(title).strip() or url, content=body, source="firecrawl_scrape", kind="web")
+
+
+def _read_monid_tinyfish_fetch(url: str, *, req_fn=http_request) -> ReadDocument:
+    """Monid tinyfish /free/fetch ($0/call, 1,000 URLs/day free real-browser Markdown reader)."""
+    out = monid_run("tinyfish", "/free/fetch", {"urls": [url], "format": "markdown"}, req_fn=req_fn)
+    rows = out.get("results") or [] if isinstance(out, dict) else []
+    if not rows or not isinstance(rows[0], dict):
+        errs = out.get("errors") if isinstance(out, dict) else None
+        raise SearchError(f"TinyFish fetch failed: {errs or 'empty'}", code=502)
+    row = rows[0]
+    body = sanitize_text(row.get("text") or row.get("markdown") or "").strip()
+    if len(body) < 40:
+        raise SearchError("TinyFish fetch returned too little content", code=502)
+    title = sanitize_text(row.get("title") or "").strip() or url
+    return ReadDocument(url=url, title=title, content=body, source="monid_tinyfish_fetch", kind="web")
 
 
 def _read_markdown_new(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
@@ -160,6 +275,123 @@ def _read_direct_html(url: str, *, req_fn=http_request, timeout: float = 15.0) -
 
 
 GITHUB_REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?/?$", re.I)
+GITHUB_BLOB_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)/blob/([^/]+)/(.+?)(?:[?#].*)?$", re.I)
+ARXIV_PDF_RE = re.compile(r"^https?://(?:www\.)?arxiv\.org/pdf/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?(?:[?#].*)?$", re.I)
+WIKIPEDIA_URL_RE = re.compile(r"^https?://([a-z]{2,3})\.wikipedia\.org/wiki/([^?#]+)", re.I)
+HN_ITEM_URL_RE = re.compile(r"^https?://news\.ycombinator\.com/item\?id=(\d+)", re.I)
+
+
+def _read_hn_item(url: str, *, req_fn=http_request, timeout: float = 10.0) -> ReadDocument | None:
+    """Fast-path official Algolia JSON reader for Hacker News stories & top comment trees."""
+    m = HN_ITEM_URL_RE.match(url.strip())
+    if not m:
+        return None
+    item_id = m.group(1)
+    try:
+        _, _, raw = req_fn(
+            f"https://hn.algolia.com/api/v1/items/{item_id}",
+            headers={"User-Agent": UA_PY, "Accept": "application/json"},
+            timeout=timeout,
+        )
+        data = json.loads(raw.decode("utf-8", "replace"))
+        title = sanitize_text(data.get("title") or f"HN Item #{item_id}").strip()
+        parts: list[str] = []
+        if data.get("url"):
+            parts.append(f"Link: {data['url']}")
+        meta_bits = []
+        if data.get("author"):
+            meta_bits.append(f"by {data['author']}")
+        if data.get("points") is not None:
+            meta_bits.append(f"{data['points']} points")
+        if meta_bits:
+            parts.append(" | ".join(meta_bits))
+        if data.get("text"):
+            clean_txt = re.sub(r"<[^>]+>", " ", sanitize_text(data["text"]))
+            parts.append(re.sub(r"\s+", " ", clean_txt).strip())
+
+        children = [c for c in (data.get("children") or []) if isinstance(c, dict) and c.get("text")]
+        if children:
+            parts.append("\n## Top Comments")
+            for idx, c in enumerate(children[:15], 1):
+                author = sanitize_text(c.get("author") or "anon")
+                ctext = re.sub(r"<[^>]+>", " ", sanitize_text(c.get("text") or ""))
+                ctext = re.sub(r"\s+", " ", ctext).strip()
+                if ctext:
+                    parts.append(f"{idx}. **{author}**: {ctext[:500]}")
+
+        content = "\n\n".join(p for p in parts if p).strip()
+        if len(content) >= 20:
+            return ReadDocument(
+                url=url,
+                title=title,
+                content=content,
+                source="hn_api",
+                kind="web",
+                author=sanitize_text(data.get("author") or ""),
+                created_at=str(data.get("created_at") or ""),
+            )
+    except Exception:
+        return None
+    return None
+
+
+def _read_wikipedia_api(url: str, *, req_fn=http_request, timeout: float = 10.0) -> ReadDocument | None:
+    """Fast-path full plaintext extract for Wikipedia article URLs via official MediaWiki API."""
+    import urllib.parse
+
+    m = WIKIPEDIA_URL_RE.match(url.strip())
+    if not m:
+        return None
+    lang, raw_title = m.group(1).lower(), urllib.parse.unquote(m.group(2))
+    if ":" in raw_title and not raw_title.startswith("Category:"):
+        return None
+    api_url = (
+        f"https://{lang}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1"
+        f"&redirects=1&titles={urllib.parse.quote(raw_title)}&format=json"
+    )
+    try:
+        _, _, raw = req_fn(api_url, headers={"User-Agent": "open-x-search/1.1", "Accept": "application/json"}, timeout=timeout)
+        data = json.loads(raw.decode("utf-8", "replace"))
+        pages = (data.get("query") or {}).get("pages") or {}
+        for page in pages.values():
+            if isinstance(page, dict) and page.get("extract"):
+                text = sanitize_text(page["extract"]).strip()
+                if len(text) >= 60:
+                    return ReadDocument(
+                        url=url,
+                        title=sanitize_text(page.get("title") or raw_title),
+                        content=text,
+                        source="wikipedia_api",
+                        kind="web",
+                    )
+    except Exception:
+        return None
+    return None
+
+
+def _read_github_blob(url: str, *, req_fn=http_request, timeout: float = 10.0) -> ReadDocument | None:
+    """Fast-path clean raw source fetch for GitHub `/blob/<ref>/<path>` URLs."""
+    m = GITHUB_BLOB_RE.match(url.strip())
+    if not m:
+        return None
+    owner, repo, ref, fpath = m.groups()
+    raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{fpath}"
+    try:
+        _, _, raw = req_fn(raw_url, headers={"User-Agent": UA_PY}, timeout=timeout)
+        text = sanitize_text(raw.decode("utf-8", "replace")).strip()
+        if text:
+            return ReadDocument(url=url, title=f"{owner}/{repo}/{fpath}", content=text, source="github_raw", kind="web")
+    except Exception:
+        return None
+    return None
+
+
+def _normalize_readable_url(url: str) -> str:
+    """Convert binary arXiv `/pdf/<id>` links into HTML/abstract pages so Markdown readers extract clean text."""
+    m = ARXIV_PDF_RE.match(url.strip())
+    if m:
+        return f"https://arxiv.org/abs/{m.group(1)}"
+    return url
 
 
 def _read_github_readme(url: str, *, req_fn=http_request, timeout: float = 10.0) -> ReadDocument | None:
@@ -194,27 +426,43 @@ def read_any_url(
 
     # 1. X / Twitter post or X Article
     if try_extract_tweet_id(raw):
-        return _trim_doc(read_x_post(raw, req_fn=req_fn), max_chars)
+        return _trim_doc(read_x_post(raw, health=health, req_fn=req_fn), max_chars)
 
     if not is_safe_http_url(raw):
         raise SearchError(f"Unsafe or unsupported URL (only public http/https URLs allowed): {raw!r}")
 
-    # 2. Fast-path clean README for GitHub repository root URLs
-    gh_doc = _read_github_readme(raw, req_fn=req_fn)
-    if gh_doc is not None:
-        return _trim_doc(gh_doc, max_chars)
+    # 2. Fast-path clean README/raw file for GitHub URLs, official API for Wikipedia & Hacker News items
+    fast_doc = (
+        _read_github_readme(raw, req_fn=req_fn)
+        or _read_github_blob(raw, req_fn=req_fn)
+        or _read_wikipedia_api(raw, req_fn=req_fn)
+        or _read_hn_item(raw, req_fn=req_fn)
+    )
+    if fast_doc is not None:
+        return _trim_doc(fast_doc, max_chars)
+
+    # 3. Rewrite arXiv /pdf/<id> to clean abstract/HTML page to avoid feeding binary PDF bytes to HTML extractors
+    target_url = _normalize_readable_url(raw)
 
     jina_key = get_secret("JINA_API_KEY")
     cascade: list[tuple[str, Any]] = []
     if jina_key:
-        cascade.append(("jina_reader", lambda: _read_jina(raw, api_key=jina_key, req_fn=req_fn)))
-    cascade.extend([
-        ("markdown_new", lambda: _read_markdown_new(raw, req_fn=req_fn)),
-        ("defuddle", lambda: _read_defuddle(raw, req_fn=req_fn)),
-        ("exa_fetch", lambda: _read_exa_fetch(raw, req_fn=req_fn)),
-        ("jina_free", lambda: _read_jina(raw, api_key="", req_fn=req_fn)),
-        ("direct_html", lambda: _read_direct_html(raw, req_fn=req_fn)),
-    ])
+        cascade.append(("jina_reader", lambda: _read_jina(target_url, api_key=jina_key, req_fn=req_fn)))
+
+    free_readers = {
+        "parallel_fetch": lambda: _read_parallel_fetch(target_url, req_fn=req_fn),
+        "markdown_new": lambda: _read_markdown_new(target_url, req_fn=req_fn),
+        "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
+        "defuddle": lambda: _read_defuddle(target_url, req_fn=req_fn),
+        "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
+        "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
+    }
+    ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())
+    for pid in ordered_free:
+        cascade.append((pid, free_readers[pid]))
+    if get_secret("MONID_API_KEY"):
+        cascade.append(("monid_tinyfish_fetch", lambda: _read_monid_tinyfish_fetch(target_url, req_fn=req_fn)))
+    cascade.append(("direct_html", lambda: _read_direct_html(target_url, req_fn=req_fn)))
 
     errors: list[str] = []
     for pid, fn in cascade:
@@ -223,6 +471,8 @@ def read_any_url(
         t0 = time.time()
         try:
             doc = fn()
+            if _is_bot_wall_content(doc.title, doc.content):
+                raise SearchError(f"{pid} returned bot/Cloudflare challenge page", code=403)
             if health:
                 health.record_success(pid, (time.time() - t0) * 1000)
             return _trim_doc(doc, max_chars)
