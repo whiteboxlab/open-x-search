@@ -23,15 +23,18 @@ from .providers_social import (
     search_crates,
     search_crossref,
     search_dockerhub,
+    search_europepmc,
     search_github,
     search_github_issues,
     search_google_news,
     search_hf_datasets,
     search_hf_models,
     search_hf_papers,
+    search_hf_spaces,
     search_hn,
     search_monid_reddit_free,
     search_npm,
+    search_nuget,
     search_openalex,
     search_pubmed,
     search_stackexchange,
@@ -55,6 +58,7 @@ from .providers_web import (
     search_serper_key,
     search_tavily_key,
     search_tavily_keyless,
+    search_tinyfish_key,
     search_you_free,
 )
 from .providers_x import (
@@ -229,7 +233,7 @@ def enrich_x_items_silently(
 
 
 class SearchOrchestrator:
-    """High-level entry point coordinating all 26 channels transparently."""
+    """High-level entry point coordinating all active zero-key and optional free-key channels transparently."""
 
     def __init__(self, *, health: HealthStore | None = None, req_fn=http_request) -> None:
         self.health = health or HealthStore()
@@ -277,6 +281,14 @@ class SearchOrchestrator:
                     tasks["monid_x_free"] = lambda ad=ad: search_monid_x_free(
                         query, limit=min(limit, 10), after_date=ad, req_fn=self.req_fn
                     )
+            if get_secret("TINYFISH_API_KEY"):
+                tasks["tinyfish"] = lambda: search_tinyfish_key(
+                    query,
+                    limit=limit,
+                    include_domains=("x.com", "twitter.com") if x_mode else None,
+                    after_date=after_date,
+                    req_fn=self.req_fn,
+                )
             if get_secret("SERPER_API_KEY"):
                 tasks["serper"] = lambda: search_serper_key(q_dated, limit=limit, req_fn=self.req_fn)
             if get_secret("TAVILY_API_KEY"):
@@ -502,9 +514,11 @@ class SearchOrchestrator:
             tasks["npm"] = lambda: search_npm(query, limit=min(limit, 5), req_fn=self.req_fn)
             tasks["crates"] = lambda: search_crates(query, limit=min(limit, 5), req_fn=self.req_fn)
             tasks["dockerhub"] = lambda: search_dockerhub(query, limit=min(limit, 5), req_fn=self.req_fn)
+            tasks["nuget"] = lambda: search_nuget(query, limit=min(limit, 5), req_fn=self.req_fn)
         if sc == "ai":
             tasks["hf_models"] = lambda: search_hf_models(query, limit=min(limit, 8), req_fn=self.req_fn)
             tasks["hf_datasets"] = lambda: search_hf_datasets(query, limit=min(limit, 6), req_fn=self.req_fn)
+            tasks["hf_spaces"] = lambda: search_hf_spaces(query, limit=min(limit, 6), req_fn=self.req_fn)
             tasks["hf_papers"] = lambda: search_hf_papers(query, limit=min(limit, 8), req_fn=self.req_fn)
             tasks["github"] = lambda: search_github(query, limit=min(limit, 6), req_fn=self.req_fn)
             tasks["parallel_free"] = lambda: search_parallel_free(web_q, limit=min(limit, 6), req_fn=self.req_fn)
@@ -517,6 +531,7 @@ class SearchOrchestrator:
             tasks["hf_papers"] = lambda: search_hf_papers(query, limit=min(limit, 10), req_fn=self.req_fn)
             tasks["arxiv"] = lambda: search_arxiv(query, limit=min(limit, 10), req_fn=self.req_fn)
             tasks["openalex"] = lambda: search_openalex(query, limit=min(limit, 8), req_fn=self.req_fn)
+            tasks["europepmc"] = lambda: search_europepmc(query, limit=min(limit, 6), req_fn=self.req_fn)
             tasks["pubmed"] = lambda: search_pubmed(query, limit=min(limit, 6), req_fn=self.req_fn)
             tasks["crossref"] = lambda: search_crossref(query, limit=min(limit, 6), req_fn=self.req_fn)
 

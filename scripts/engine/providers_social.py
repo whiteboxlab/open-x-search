@@ -180,7 +180,11 @@ def search_crates(query: str, *, limit: int = 6, req_fn=http_request, timeout: f
 def search_crossref(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
     """CrossRef official scholarly works API ($0 zero-key DOI & citation index)."""
     url = f"https://api.crossref.org/works?query={urllib.parse.quote(query)}&rows={max(1, min(limit, 20))}"
-    _, _, raw = req_fn(url, headers={"User-Agent": "open-x-search/1.1 (mailto:research@example.org)", "Accept": "application/json"}, timeout=timeout)
+    _, _, raw = req_fn(
+        url,
+        headers={"User-Agent": "open-x-search/1.2 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},
+        timeout=timeout,
+    )
     data = json.loads(raw.decode("utf-8", "replace"))
     items = ((data.get("message") or {}).get("items")) or []
     out: list[SearchItem] = []
@@ -601,6 +605,126 @@ def fetch_lobsters_hot(*, limit: int = 10, req_fn=http_request, timeout: float =
                 sources=["lobsters"],
                 published=str(r.get("created_at") or ""),
                 kind="social",
+            )
+        )
+    return out
+
+
+def search_hf_spaces(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
+    """Hugging Face Hub official Spaces search API ($0 zero-key, ranked by likes)."""
+    url = (
+        f"https://huggingface.co/api/spaces?search={urllib.parse.quote(query)}"
+        f"&sort=likes&direction=-1&limit={max(1, min(limit, 20))}"
+    )
+    _, _, raw = req_fn(url, headers={"User-Agent": UA_PY, "Accept": "application/json"}, timeout=timeout)
+    rows = json.loads(raw.decode("utf-8", "replace"))
+    if not isinstance(rows, list):
+        return []
+    out: list[SearchItem] = []
+    for sp in rows[:limit]:
+        if not isinstance(sp, dict) or not sp.get("id"):
+            continue
+        sid = str(sp["id"])
+        likes = sp.get("likes", 0)
+        sdk = sanitize_text(sp.get("sdk") or "")
+        tags = ",".join((sp.get("tags") or [])[:5])
+        sdk_tag = f" ({sdk})" if sdk else ""
+        out.append(
+            SearchItem(
+                title=f"HF Space: {sid}{sdk_tag}",
+                url=f"https://huggingface.co/spaces/{sid}",
+                snippet=f"likes={likes} [{tags}]" if tags else f"likes={likes}",
+                source="hf_spaces",
+                sources=["hf_spaces"],
+                published=str(sp.get("createdAt") or sp.get("lastModified") or ""),
+                kind="repo",
+            )
+        )
+    return out
+
+
+def search_europepmc(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+    """EMBL-EBI Europe PMC official open-access literature REST API ($0 zero-key)."""
+    url = (
+        f"https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+        f"?query={urllib.parse.quote(query)}&format=json&pageSize={max(1, min(limit, 20))}"
+    )
+    _, _, raw = req_fn(
+        url,
+        headers={"User-Agent": "open-x-search/1.2 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = ((data.get("resultList") or {}).get("result")) or []
+    out: list[SearchItem] = []
+    for w in rows[:limit]:
+        if not isinstance(w, dict):
+            continue
+        title = sanitize_text(w.get("title") or "").strip()
+        doi = str(w.get("doi") or "").strip()
+        pmcid = str(w.get("pmcid") or "").strip()
+        pmid = str(w.get("pmid") or "").strip()
+        src = str(w.get("source") or "").strip()
+        wid = str(w.get("id") or "").strip()
+        if pmcid:
+            link = f"https://europepmc.org/article/PMC/{pmcid}"
+        elif src and wid:
+            link = f"https://europepmc.org/article/{src}/{wid}"
+        elif doi:
+            link = f"https://doi.org/{doi}"
+        else:
+            continue
+        year = str(w.get("pubYear") or "")
+        cites = w.get("citedByCount")
+        journal = sanitize_text(w.get("journalTitle") or src)
+        authors = sanitize_text(w.get("authorString") or "")[:120]
+        meta = f"EuropePMC ({year}, cited_by={cites})" if cites is not None else f"EuropePMC ({year})"
+        if doi:
+            meta += f", DOI={doi}"
+        if pmid:
+            meta += f", PMID={pmid}"
+        snip = f"{meta} | {journal} — {authors}".strip(" —|")
+        out.append(
+            SearchItem(
+                title=title or link,
+                url=link,
+                snippet=snip[:360],
+                source="europepmc",
+                sources=["europepmc"],
+                published=str(w.get("firstPublicationDate") or year or ""),
+                kind="paper",
+            )
+        )
+    return out
+
+
+def search_nuget(query: str, *, limit: int = 5, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
+    """NuGet official public Azure Search JSON API ($0 zero-key .NET/C# packages)."""
+    url = f"https://azuresearch-usnc.nuget.org/query?q={urllib.parse.quote(query)}&take={max(1, min(limit, 15))}"
+    _, _, raw = req_fn(
+        url,
+        headers={"User-Agent": "open-x-search/1.2 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("data") or []
+    out: list[SearchItem] = []
+    for pkg in rows[:limit]:
+        if not isinstance(pkg, dict) or not pkg.get("id"):
+            continue
+        pid = sanitize_text(pkg["id"]).strip()
+        ver = sanitize_text(pkg.get("version") or "").strip()
+        dl = pkg.get("totalDownloads")
+        desc = sanitize_text(pkg.get("description") or pkg.get("summary") or "").strip()
+        title = f"NuGet: {pid} v{ver} ({dl} downloads)" if (ver and dl is not None) else f"NuGet: {pid} {ver}".strip()
+        out.append(
+            SearchItem(
+                title=title,
+                url=f"https://www.nuget.org/packages/{urllib.parse.quote(pid)}",
+                snippet=desc[:320],
+                source="nuget",
+                sources=["nuget"],
+                kind="dev",
             )
         )
     return out

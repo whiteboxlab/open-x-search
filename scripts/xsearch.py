@@ -326,7 +326,8 @@ def cmd_setup(args: argparse.Namespace) -> None:
     else:
         print("\nConfigured free-key channels (masked):")
         if not configured:
-            print("  (none yet — all 23 Tier 0 zero-key channels still work out of the box)")
+            t0 = sum(1 for p in PROVIDER_CATALOG if p.tier == 0 and p.status != "discontinued")
+            print(f"  (none yet — all {t0} Tier 0 zero-key channels still work out of the box)")
         else:
             for k, masked in configured.items():
                 print(f"  - {k}: {masked}")

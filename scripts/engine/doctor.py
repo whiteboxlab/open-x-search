@@ -20,6 +20,7 @@ from .providers_read import (
     _read_markdown_new,
     _read_monid_tinyfish_fetch,
     _read_parallel_fetch,
+    _read_you_extract,
 )
 from .providers_social import (
     fetch_lobsters_hot,
@@ -28,15 +29,18 @@ from .providers_social import (
     search_crates,
     search_crossref,
     search_dockerhub,
+    search_europepmc,
     search_github,
     search_github_issues,
     search_google_news,
     search_hf_datasets,
     search_hf_models,
     search_hf_papers,
+    search_hf_spaces,
     search_hn,
     search_monid_reddit_free,
     search_npm,
+    search_nuget,
     search_openalex,
     search_pubmed,
     search_stackexchange,
@@ -59,6 +63,7 @@ from .providers_web import (
     search_serper_key,
     search_tavily_key,
     search_tavily_keyless,
+    search_tinyfish_key,
     search_you_free,
 )
 from .providers_x import (
@@ -118,6 +123,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "markdown_new": lambda: _read_markdown_new(PROBE_WEB_URL, req_fn=req_fn),
             "firecrawl_scrape": lambda: _read_firecrawl_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "defuddle": lambda: _read_defuddle(PROBE_WEB_URL, req_fn=req_fn),
+            "you_extract": lambda: _read_you_extract(PROBE_WEB_URL, req_fn=req_fn),
             "exa_fetch": lambda: _read_exa_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "jina_free": lambda: _read_jina(PROBE_WEB_URL, api_key="", req_fn=req_fn),
             "direct_html": lambda: _read_direct_html(PROBE_WEB_URL, req_fn=req_fn),
@@ -131,12 +137,15 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "npm": lambda: search_npm("mcp", limit=2, req_fn=req_fn),
             "crates": lambda: search_crates("tokio", limit=2, req_fn=req_fn),
             "dockerhub": lambda: search_dockerhub("nginx", limit=2, req_fn=req_fn),
+            "nuget": lambda: search_nuget("openai", limit=2, req_fn=req_fn),
             "hf_models": lambda: search_hf_models("qwen", limit=2, req_fn=req_fn),
+            "hf_spaces": lambda: search_hf_spaces("agent", limit=2, req_fn=req_fn),
             "hf_datasets": lambda: search_hf_datasets("reasoning", limit=2, req_fn=req_fn),
             "lobsters": lambda: fetch_lobsters_hot(limit=3, req_fn=req_fn),
             "hf_papers": lambda: search_hf_papers("agent", limit=2, req_fn=req_fn),
             "arxiv": lambda: search_arxiv("agent", limit=2, req_fn=req_fn),
             "openalex": lambda: search_openalex("llm agent", limit=2, req_fn=req_fn),
+            "europepmc": lambda: search_europepmc("large language model", limit=2, req_fn=req_fn),
             "pubmed": lambda: search_pubmed("large language model", limit=2, req_fn=req_fn),
             "crossref": lambda: search_crossref("llm agent", limit=2, req_fn=req_fn),
             "wikipedia": lambda: search_wikipedia("Artificial intelligence", lang="en", limit=2, req_fn=req_fn),
@@ -158,6 +167,8 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             probes["monid_tinyfish_free"] = lambda: search_monid_tinyfish_free("AI agent", limit=2, req_fn=req_fn)
             probes["monid_tinyfish_fetch"] = lambda: _read_monid_tinyfish_fetch(PROBE_WEB_URL, req_fn=req_fn)
             probes["monid_reddit_free"] = lambda: search_monid_reddit_free("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("TINYFISH_API_KEY"):
+            probes["tinyfish"] = lambda: search_tinyfish_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TAVILY_API_KEY"):
             probes["tavily"] = lambda: search_tavily_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("EXA_API_KEY"):
@@ -241,7 +252,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
     configured_tier1 = [r for r in active_tier1 if r["configured"]]
     missing_top_recs = [
         r for r in active_tier1
-        if not r["configured"] and r["id"] in ("monid_x_free", "serper", "tavily", "exa", "firecrawl")
+        if not r["configured"] and r["id"] in ("monid_x_free", "tinyfish", "serper", "tavily", "exa", "firecrawl")
     ]
 
     return {

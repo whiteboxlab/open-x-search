@@ -13,6 +13,7 @@ APP_DIR_NAME = "open-x-search"
 MANAGED_KEYS: tuple[str, ...] = (
     "TWITTERAPI_IO_KEY",
     "MONID_API_KEY",
+    "TINYFISH_API_KEY",
     "EXA_API_KEY",
     "TAVILY_API_KEY",
     "SERPER_API_KEY",

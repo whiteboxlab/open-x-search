@@ -32,6 +32,8 @@ EXA_API_URL = "https://api.exa.ai/search"
 SERPER_API_URL = "https://google.serper.dev/search"
 LINKUP_API_URL = "https://api.linkup.so/v1/search"
 LANGSEARCH_API_URL = "https://api.langsearch.com/v1/web-search"
+TINYFISH_SEARCH_URL = "https://api.search.tinyfish.ai"
+TINYFISH_FETCH_URL = "https://api.fetch.tinyfish.ai"
 MONID_API_BASE = "https://api.monid.ai"
 
 
@@ -371,12 +373,19 @@ def search_tavily_keyless(query: str, *, limit: int = 10, req_fn=http_request, t
 
 
 def search_firecrawl_keyless(query: str, *, limit: int = 8, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
-    """Firecrawl keyless remote MCP (clean IP eligible; enters cooldown if IP refused)."""
+    """Firecrawl keyless remote MCP (clean IP eligible; uses native includeDomains for site:x.com queries)."""
+    fc_args: dict[str, Any] = {"query": query, "limit": max(1, min(limit, 10))}
+    if re.search(r"\bsite:(?:x|twitter)\.com\b", query, re.I):
+        clean_q = re.sub(r"\bsite:(?:x|twitter)\.com\b", "", query, flags=re.I)
+        clean_q = re.sub(r"\s+", " ", clean_q).strip()
+        if clean_q:
+            fc_args["query"] = clean_q
+            fc_args["includeDomains"] = ["x.com", "twitter.com"]
     body = json.dumps({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "firecrawl_search", "arguments": {"query": query, "limit": max(1, min(limit, 10))}},
+        "params": {"name": "firecrawl_search", "arguments": fc_args},
     }).encode("utf-8")
     _, _, raw = req_fn(
         FIRECRAWL_MCP_URL,
@@ -682,5 +691,66 @@ def search_langsearch_key(query: str, *, limit: int = 10, req_fn=http_request, t
             r.get("datePublished") or "",
         )
         for r in web_pages[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_tinyfish_key(
+    query: str,
+    *,
+    limit: int = 10,
+    include_domains: tuple[str, ...] | None = None,
+    after_date: str | None = None,
+    lang: str = "",
+    domain_type: str = "web",
+    req_fn=http_request,
+    timeout: float = 16.0,
+) -> list[SearchItem]:
+    """TinyFish direct TinySearch API (permanently free at $0 wallet, 30 req/min, no card)."""
+    key = get_secret("TINYFISH_API_KEY")
+    if not key:
+        raise SearchError("TINYFISH_API_KEY not configured.", code=401)
+    clean_q = query.strip()
+    domains = list(include_domains or ())
+    if not domains and re.search(r"\bsite:(?:x|twitter)\.com\b", clean_q, re.I):
+        stripped = re.sub(r"\bsite:(?:x|twitter)\.com\b", "", clean_q, flags=re.I)
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if stripped:
+            clean_q = stripped
+            domains = ["x.com", "twitter.com"]
+    m_after = re.search(r"\bafter:(\d{4}-\d{2}-\d{2})\b", clean_q, re.I)
+    eff_after = after_date
+    if m_after:
+        if not eff_after:
+            eff_after = m_after.group(1)
+        clean_q = re.sub(r"\bafter:\d{4}-\d{2}-\d{2}\b", "", clean_q, flags=re.I)
+        clean_q = re.sub(r"\s+", " ", clean_q).strip() or query.strip()
+    params: dict[str, str] = {"query": clean_q[:1800]}
+    if domains:
+        params["include_domains"] = ",".join(domains)
+    if eff_after and domain_type != "research_paper":
+        params["after_date"] = eff_after
+    if lang:
+        params["language"] = lang.split("-")[0].lower()
+    if domain_type in ("web", "news", "research_paper") and domain_type != "web":
+        params["domain_type"] = domain_type
+    url = f"{TINYFISH_SEARCH_URL}?{urllib.parse.urlencode(params)}"
+    _, _, raw = req_fn(
+        url,
+        headers={"X-API-Key": key, "Accept": "application/json", "User-Agent": UA_PY},
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or []
+    return [
+        _make_item(
+            "tinyfish",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("date") or "",
+        )
+        for r in rows[:limit]
         if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
     ]

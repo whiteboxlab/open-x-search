@@ -27,7 +27,7 @@ CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u20
 TWEET_URL_RE = re.compile(
     r"(?:https?://)?(?:www\.|mobile\.)?"
     r"(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx|xcancel|nitter\.[a-z0-9.\-]+)\.com/"
-    r"([A-Za-z0-9_]{1,20})/status(?:es)?/(\d{10,25})",
+    r"([A-Za-z0-9_]{1,20})/(?:status(?:es)?|article)/(\d{10,25})",
     re.I,
 )
 # Also capture non-.com nitter hosts like nitter.poast.org / nitter.net / nitter.space

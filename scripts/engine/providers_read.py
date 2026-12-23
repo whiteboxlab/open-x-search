@@ -21,7 +21,14 @@ from .http_client import (
     try_extract_tweet_id,
 )
 from .models import ReadDocument, SearchError
-from .providers_web import EXA_MCP_URL, FIRECRAWL_MCP_URL, PARALLEL_MCP_URL, monid_run
+from .providers_web import (
+    EXA_MCP_URL,
+    FIRECRAWL_MCP_URL,
+    PARALLEL_MCP_URL,
+    TINYFISH_FETCH_URL,
+    YOU_MCP_URL,
+    monid_run,
+)
 from .providers_x import read_x_post
 
 
@@ -103,12 +110,12 @@ def _trim_doc(doc: ReadDocument, max_chars: int) -> ReadDocument:
 
 
 def _read_parallel_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
-    """Parallel hosted keyless MCP (web_fetch) — sub-second clean Markdown extraction."""
+    """Parallel hosted keyless MCP (web_fetch) — sub-second clean full-page Markdown extraction."""
     payload = json.dumps({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "web_fetch", "arguments": {"urls": [url]}},
+        "params": {"name": "web_fetch", "arguments": {"urls": [url], "full_content": True}},
     }).encode("utf-8")
     _, _, raw = req_fn(
         PARALLEL_MCP_URL,
@@ -129,13 +136,97 @@ def _read_parallel_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0
     if not rows or not isinstance(rows[0], dict):
         raise SearchError("Parallel web_fetch returned empty results", code=502)
     row = rows[0]
-    excerpts = row.get("excerpts") or []
-    body = "\n\n".join(str(x).strip() for x in excerpts if x) if isinstance(excerpts, list) else str(row.get("full_content") or excerpts or "")
+    full_md = str(row.get("full_content") or "").strip()
+    if full_md:
+        body = full_md
+    else:
+        excerpts = row.get("excerpts") or []
+        body = "\n\n".join(str(x).strip() for x in excerpts if x) if isinstance(excerpts, list) else str(excerpts or "")
     body = sanitize_text(body).strip()
     if len(body) < 40:
         raise SearchError("Parallel web_fetch returned too little content", code=502)
     title = sanitize_text(row.get("title") or "").strip() or url
     return ReadDocument(url=url, title=title, content=body, source="parallel_fetch", kind="web")
+
+
+def _read_you_extract(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """You.com hosted keyless MCP (you-extract) — clean EN/CN full-page Markdown reader."""
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "you-extract", "arguments": {"url": url}},
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        YOU_MCP_URL,
+        method="POST",
+        body=payload,
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA_PY},
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res = obj.get("result") or {}
+    content = res.get("content") or []
+    txt = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+    if res.get("isError") or not txt:
+        code = 429 if ("rate" in txt.lower() or "limit" in txt.lower()) else 503
+        raise SearchError(txt[:160] or "You.com you-extract failed", code=code)
+    title = ""
+    body = txt
+    try:
+        parsed = json.loads(txt)
+        if isinstance(parsed, dict):
+            out = parsed.get("output") if isinstance(parsed.get("output"), dict) else parsed
+            contents = out.get("contents") if isinstance(out.get("contents"), dict) else out
+            fp = contents.get("full_page") if isinstance(contents.get("full_page"), dict) else contents
+            body = str(fp.get("markdown") or fp.get("text") or out.get("markdown") or "")
+            title = str(fp.get("title") or out.get("title") or "")
+    except json.JSONDecodeError:
+        pass
+    body = sanitize_text(body).strip()
+    if len(body) < 40:
+        raise SearchError("You.com you-extract returned too little content", code=502)
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(url=url, title=sanitize_text(title).strip() or url, content=body, source="you_extract", kind="web")
+
+
+def _read_tinyfish_key(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 20.0) -> ReadDocument:
+    """TinyFish direct TinyFetch API (permanently free at $0 wallet, 150 URLs/min, headless Markdown)."""
+    key = (api_key or get_secret("TINYFISH_API_KEY")).strip()
+    if not key:
+        raise SearchError("TINYFISH_API_KEY not configured.", code=401)
+    payload = json.dumps({"urls": [url], "format": "markdown"}).encode("utf-8")
+    _, _, raw = req_fn(
+        TINYFISH_FETCH_URL,
+        method="POST",
+        body=payload,
+        headers={
+            "X-API-Key": key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": UA_PY,
+        },
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    if not rows or not isinstance(rows[0], dict):
+        errs = data.get("errors") if isinstance(data, dict) else None
+        raise SearchError(f"TinyFish fetch failed: {errs or 'empty'}", code=502)
+    row = rows[0]
+    body = sanitize_text(row.get("text") or row.get("markdown") or "").strip()
+    if len(body) < 40:
+        raise SearchError("TinyFish fetch returned too little content", code=502)
+    title = sanitize_text(row.get("title") or "").strip()
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(url=url, title=title or url, content=body, source="tinyfish", kind="web")
 
 
 def _read_firecrawl_scrape(url: str, *, req_fn=http_request, timeout: float = 18.0) -> ReadDocument:
@@ -454,12 +545,16 @@ def read_any_url(
         "markdown_new": lambda: _read_markdown_new(target_url, req_fn=req_fn),
         "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
         "defuddle": lambda: _read_defuddle(target_url, req_fn=req_fn),
+        "you_extract": lambda: _read_you_extract(target_url, req_fn=req_fn),
         "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
         "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
     }
     ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())
     for pid in ordered_free:
         cascade.append((pid, free_readers[pid]))
+    tinyfish_key = get_secret("TINYFISH_API_KEY")
+    if tinyfish_key:
+        cascade.append(("tinyfish", lambda: _read_tinyfish_key(target_url, api_key=tinyfish_key, req_fn=req_fn)))
     if get_secret("MONID_API_KEY"):
         cascade.append(("monid_tinyfish_fetch", lambda: _read_monid_tinyfish_fetch(target_url, req_fn=req_fn)))
     cascade.append(("direct_html", lambda: _read_direct_html(target_url, req_fn=req_fn)))
