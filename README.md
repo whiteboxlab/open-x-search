@@ -7,9 +7,9 @@
 ### 核心特点
 
 - **不登录 X 账号**：全程走公开与官方授权接口，不读写浏览器 Cookie、也不挂浏览器扩展，不会牵连个人 X 账号。
-- **42 个免配置免费通道开箱可用（覆盖 X + 通用全网 + AI Agent 检索）**：搜索时后台并发请求多路引擎并带双档软截止防慢源拖尾；按真实成功率与延迟动态调整权重和排序（抗代理稳源自动排前，波动或 429 渠道短暂冷却并自动靠后兜底，不轻删渠道）。
+- **48 个免配置免费通道开箱可用（覆盖 X + 通用全网 + AI Agent 检索）**：搜索时后台并发请求多路引擎并带双档软截止防慢源拖尾；按真实成功率与延迟动态调整权重和排序（抗代理稳源自动排前，波动或 429 渠道短暂冷却并自动靠后兜底，不轻删渠道）。
 - **免费搜 X 带点赞、浏览与精确时间窗**：对免费引擎捞出的 `x.com` 推文和 `/article/` 长文自动用 Snowflake ID 零耗时解码精确发布时间，先按 `--hours` 预筛再并发调 `$0` `FxEmbed` / `VxTwitter` 补齐正文、X Article 长文标题、点赞、转发、收藏与浏览数，跨源去重排序。
-- **纯免费与免绑卡免费额度自由选**：不配任何 Key 就能全功能跑通；想进一步拉高 Google 索引精准度、免费真浏览器渲染抓取或避开共享 IP 限流，跑一次 `xsearch doctor` 就能看到 10 个可选免绑卡免费 Key，按需自选配置。
+- **纯免费与免绑卡免费额度自由选**：不配任何 Key 就能全功能跑通；想进一步拉高 Google 索引精准度、免费真浏览器渲染抓取或避开共享 IP 限流，跑一次 `xsearch doctor` 就能看到 11 个可选免绑卡免费 Key，按需自选配置。
 
 ---
 
@@ -73,15 +73,15 @@ Found 3 deduplicated results for 'Nano Banana 3' (7754ms)
 
 ---
 
-## 通道一览（42 个免配置免费通道 + 10 个可选免绑卡 Key）
+## 通道一览（48 个免配置免费通道 + 11 个可选免绑卡 Key）
 
 ### 开箱即用（免注册、免 Key）
 
 | 能力 | 内置免费通道（按抗代理稳定性排序） | 说明 |
 | :--- | :--- | :--- |
-| **X / 通用全网融合搜索** | Parallel Hosted MCP、Keenable Public JSON、Firecrawl Keyless MCP（原生 `includeDomains` 精准搜 X）、Exa Hosted MCP、Bing RSS、You.com Free MCP、Tavily Keyless、DuckDuckGo Lite | 多引擎并发查询 + 软截止防拖尾 + 关键词相关性加权 + 动态权重重排 + 跨源 URL 去重（自动折叠 `x.com` / `twitter.com` / `/article/` / `nitter` / `fxtwitter` 及 `?lang=` 重复链接） |
+| **X / 通用全网融合搜索** | Parallel Hosted MCP、Context.dev Keyless、Keenable Public JSON、Firecrawl Keyless MCP（原生 `includeDomains` 精准搜 X）、Exa Hosted MCP、Bing RSS、Epochal Keyless、Scaff Search JSON、You.com Free MCP、FreeSerp（31 亿网页不限日额）、Tavily Keyless、DuckDuckGo Lite | 多引擎并发查询 + 软截止防拖尾 + 关键词相关性加权 + 动态权重重排 + 跨源 URL 去重（自动折叠 `x.com` / `twitter.com` / `/article/` / `nitter` / `fxtwitter` 及 `?lang=` 重复链接） |
 | **读 X 推文 / 长文 / 评论** | FxEmbed (v1 + thread + conversation)、VxTwitter、Nitter RSS Pool、X Official Syndication | 免费读单帖全文、完整 **X Article 长文**（兼容 `/status/` 与 `/article/` 链接）、串推与评论区，自动给搜索结果补齐赞/藏/浏览数据 |
-| **通用网页与专属快读** | GitHub README & `/blob/` 源码直读、Wikipedia 全文 API、Hacker News 讨论树 API、arXiv `/pdf/` 自动转正文、Parallel `web_fetch` 全文模式、markdown.new、Firecrawl Keyless Scrape、defuddle.md、You.com Free Extract、Exa `web_fetch_exa`、Jina Reader、本地 HTML 提取器 | 8 路免 Key 阅读器动态健康级联提取正文，内置 Cloudflare / 验证码盾页面识别自动切源，自带 SSRF 内网防护 |
+| **通用网页与专属快读** | GitHub README & `/blob/` 源码直读、Wikipedia 全文 API、Hacker News 讨论树 API、arXiv `/pdf/` 自动转正文、Parallel `web_fetch` 全文模式、Context.dev Keyless Scrape、markdown.new、Firecrawl Keyless Scrape、defuddle.md、You.com Free Extract、Epochal Keyless Fetch、Exa `web_fetch_exa`、Jina Reader、本地 HTML 提取器 | 10 路免 Key 阅读器动态健康级联提取正文，内置 Cloudflare / 验证码盾页面识别自动切源，自带 SSRF 内网防护 |
 | **开发、AI 与学术情报** | GitHub Repos & Issues、StackExchange、npm、Crates.io、Docker Hub、NuGet、Hugging Face（Models / Datasets / Spaces / Papers）、arXiv、OpenAlex、Europe PMC、PubMed、CrossRef、Hacker News、Lobste.rs、Wikipedia | 支持 `--scope dev` / `ai` / `papers` 垂直聚合与 arXiv/HF 跨源论文去重 |
 | **新闻与全球热榜** | Google News RSS + 多源中文/英文新闻融合、Trends24 / GetDayTrends（X 多国热搜）、NewsNow（微博/知乎/V2EX/IT 之家等） | 支持 `--cn` 中文强偏置，一条命令汇总海外与中文热榜 |
 
@@ -94,6 +94,7 @@ Found 3 deduplicated results for 'Nano Banana 3' (7754ms)
 - **`SERPER_API_KEY`**：免绑卡送 2,500 次原生 Google JSON，`<0.5s` 返回真实 Google 索引，`site:x.com` 准确度极高。
 - **`MONID_API_KEY`**：免绑卡送 `$1.00` 余额，免费档提供每天 200 次（X / Reddit / YouTube 字幕 / TikTok）、每小时 500 次 TinyFish 全网与 X 搜索，以及每天 1,000 个 URL 的 TinyFish 真浏览器转 Markdown 阅读。
 - **`TINYFISH_API_KEY`**：免绑卡直连 TinyFish 官方 Search + Fetch，`$0.00` 余额永久免费（每分钟 30 次搜索 + 每分钟 150 个 URL 真浏览器转 Markdown，原生支持域名与日期过滤）。
+- **`CONTEXT_DEV_API_KEY`**：免绑卡送 1,000 credits（最多 10,000 条中英文全网/X 搜索或 1,000 页高速 Markdown 抓取），摆脱匿名共享 IP 每日额度。
 - **`TAVILY_API_KEY` / `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `LANGSEARCH_API_KEY`**：均免绑卡，按日或按月自动重置免费额度。
 - **`JINA_API_KEY` / `LINKUP_API_KEY`**：均免绑卡送一次性起步额度（1,000–4,000 次）。
 - **`SEARXNG_URL`**（可选自建）：指向你的私人 SearXNG 实例地址。

@@ -34,6 +34,12 @@ LINKUP_API_URL = "https://api.linkup.so/v1/search"
 LANGSEARCH_API_URL = "https://api.langsearch.com/v1/web-search"
 TINYFISH_SEARCH_URL = "https://api.search.tinyfish.ai"
 TINYFISH_FETCH_URL = "https://api.fetch.tinyfish.ai"
+CONTEXT_SEARCH_URL = "https://api.context.dev/v1/search"
+CONTEXT_SCRAPE_URL = "https://api.context.dev/v1/web/scrape"
+EPOCHAL_SEARCH_URL = "https://api.epochal.com/v1/search"
+EPOCHAL_FETCH_URL = "https://api.epochal.com/v1/fetch"
+SCAFF_SEARCH_URL = "https://search.scaff.dev/api/search"
+FREESERP_API_URL = "https://freeserp.ai/api.php"
 MONID_API_BASE = "https://api.monid.ai"
 
 
@@ -419,6 +425,136 @@ def search_firecrawl_keyless(query: str, *, limit: int = 8, req_fn=http_request,
     except json.JSONDecodeError:
         pass
     return out
+
+
+def search_context_free(
+    query: str,
+    *,
+    limit: int = 10,
+    api_key: str = "",
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> list[SearchItem]:
+    """Context.dev REST search (works keyless out of the box, or with optional CONTEXT_DEV_API_KEY)."""
+    source = "context_dev" if api_key else "context_free"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+        secrets = (api_key,)
+    body = json.dumps({"query": query[:500]}).encode("utf-8")
+    _, _, raw = req_fn(CONTEXT_SEARCH_URL, method="POST", body=body, headers=headers, timeout=timeout, secrets=secrets)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    err = data.get("error") if isinstance(data, dict) else None
+    if err:
+        msg = str(err)
+        code = 429 if ("limit" in msg.lower() or "quota" in msg.lower()) else 503
+        raise SearchError(msg[:180], code=code)
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            source,
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("description") or r.get("snippet") or "",
+            r.get("published_at") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_context_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    key = get_secret("CONTEXT_DEV_API_KEY")
+    if not key:
+        raise SearchError("CONTEXT_DEV_API_KEY not configured.", code=401)
+    return search_context_free(query, limit=limit, api_key=key, req_fn=req_fn, timeout=timeout)
+
+
+def search_epochal_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """Epochal keyless live web search REST API (`x-api-key: keyless`)."""
+    body = json.dumps({"query": query[:400], "num_results": max(1, min(limit, 10))}).encode("utf-8")
+    _, _, raw = req_fn(
+        EPOCHAL_SEARCH_URL,
+        method="POST",
+        body=body,
+        headers={
+            "x-api-key": "keyless",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            "epochal_free",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("published_at") or r.get("date") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_scaff_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """Scaff Search keyless public JSON meta-search API."""
+    url = f"{SCAFF_SEARCH_URL}?q={urllib.parse.quote(query[:400])}&num={max(1, min(limit, 15))}"
+    _, _, raw = req_fn(
+        url,
+        headers={
+            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+            "Accept": "application/json",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            "scaff_free",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("published") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_freeserp(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """FreeSerp keyless unlimited 3.1B+ page web index JSON API."""
+    url = f"{FREESERP_API_URL}?index=web&q={urllib.parse.quote(query[:400])}&size={max(1, min(limit, 20))}"
+    _, _, raw = req_fn(
+        url,
+        headers={
+            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+            "Accept": "application/json",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            "freeserp",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("published_at") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
 
 
 def search_searxng(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:

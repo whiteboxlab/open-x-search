@@ -12,8 +12,10 @@ from .health import HealthStore
 from .http_client import http_request
 from .models import SearchError
 from .providers_read import (
+    _read_context_scrape,
     _read_defuddle,
     _read_direct_html,
+    _read_epochal_fetch,
     _read_exa_fetch,
     _read_firecrawl_scrape,
     _read_jina,
@@ -48,11 +50,15 @@ from .providers_social import (
 )
 from .providers_web import (
     search_bing_rss,
+    search_context_free,
+    search_context_key,
     search_ddg_lite,
+    search_epochal_free,
     search_exa_free,
     search_exa_key,
     search_firecrawl_key,
     search_firecrawl_keyless,
+    search_freeserp,
     search_jina_key,
     search_keenable,
     search_langsearch_key,
@@ -60,6 +66,7 @@ from .providers_web import (
     search_monid_tinyfish_free,
     search_monid_x_free,
     search_parallel_free,
+    search_scaff_free,
     search_serper_key,
     search_tavily_key,
     search_tavily_keyless,
@@ -109,9 +116,13 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
     if live:
         probes: dict[str, Any] = {
             "parallel_free": lambda: search_parallel_free("AI agent", limit=3, req_fn=req_fn),
+            "context_free": lambda: search_context_free("AI agent", limit=3, req_fn=req_fn),
             "keenable": lambda: search_keenable("AI agent", limit=3, req_fn=req_fn),
             "exa_free": lambda: search_exa_free("AI agent", limit=3, req_fn=req_fn),
             "firecrawl_keyless": lambda: search_firecrawl_keyless("AI agent", limit=3, req_fn=req_fn),
+            "epochal_free": lambda: search_epochal_free("AI agent", limit=3, req_fn=req_fn),
+            "scaff_free": lambda: search_scaff_free("AI agent", limit=3, req_fn=req_fn),
+            "freeserp": lambda: search_freeserp("AI agent", limit=3, req_fn=req_fn),
             "tavily_keyless": lambda: search_tavily_keyless("AI agent", limit=3, req_fn=req_fn),
             "bing_rss": lambda: search_bing_rss("AI agent", limit=3, req_fn=req_fn),
             "you_free": lambda: search_you_free("AI agent", limit=3, req_fn=req_fn),
@@ -120,10 +131,12 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "vxtwitter": lambda: read_x_post(f"https://api.vxtwitter.com/jack/status/{PROBE_TWEET_ID}", req_fn=req_fn),
             "nitter_rss": lambda: fetch_user_tweets_nitter_rss("elonmusk", limit=2, health=hs, req_fn=req_fn),
             "parallel_fetch": lambda: _read_parallel_fetch(PROBE_WEB_URL, req_fn=req_fn),
+            "context_scrape": lambda: _read_context_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "markdown_new": lambda: _read_markdown_new(PROBE_WEB_URL, req_fn=req_fn),
             "firecrawl_scrape": lambda: _read_firecrawl_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "defuddle": lambda: _read_defuddle(PROBE_WEB_URL, req_fn=req_fn),
             "you_extract": lambda: _read_you_extract(PROBE_WEB_URL, req_fn=req_fn),
+            "epochal_fetch": lambda: _read_epochal_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "exa_fetch": lambda: _read_exa_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "jina_free": lambda: _read_jina(PROBE_WEB_URL, api_key="", req_fn=req_fn),
             "direct_html": lambda: _read_direct_html(PROBE_WEB_URL, req_fn=req_fn),
@@ -169,6 +182,8 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             probes["monid_reddit_free"] = lambda: search_monid_reddit_free("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TINYFISH_API_KEY"):
             probes["tinyfish"] = lambda: search_tinyfish_key("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("CONTEXT_DEV_API_KEY"):
+            probes["context_dev"] = lambda: search_context_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TAVILY_API_KEY"):
             probes["tavily"] = lambda: search_tavily_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("EXA_API_KEY"):
@@ -252,7 +267,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
     configured_tier1 = [r for r in active_tier1 if r["configured"]]
     missing_top_recs = [
         r for r in active_tier1
-        if not r["configured"] and r["id"] in ("monid_x_free", "tinyfish", "serper", "tavily", "exa", "firecrawl")
+        if not r["configured"] and r["id"] in ("monid_x_free", "tinyfish", "context_dev", "serper", "tavily", "exa", "firecrawl")
     ]
 
     return {

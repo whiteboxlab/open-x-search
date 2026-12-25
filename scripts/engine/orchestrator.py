@@ -42,11 +42,15 @@ from .providers_social import (
 )
 from .providers_web import (
     search_bing_rss,
+    search_context_free,
+    search_context_key,
     search_ddg_lite,
+    search_epochal_free,
     search_exa_free,
     search_exa_key,
     search_firecrawl_key,
     search_firecrawl_keyless,
+    search_freeserp,
     search_jina_key,
     search_keenable,
     search_langsearch_key,
@@ -54,6 +58,7 @@ from .providers_web import (
     search_monid_tinyfish_free,
     search_monid_x_free,
     search_parallel_free,
+    search_scaff_free,
     search_searxng,
     search_serper_key,
     search_tavily_key,
@@ -256,13 +261,18 @@ class SearchOrchestrator:
 
         # Tier 0 zero-key web engines (ordered by proxy-resilient reliability; governed by circuit breaker)
         tasks["parallel_free"] = lambda: search_parallel_free(q_dated, limit=limit, req_fn=self.req_fn)
+        tasks["context_free"] = lambda: search_context_free(q_dated, limit=limit, req_fn=self.req_fn)
         tasks["keenable"] = lambda: search_keenable(q_dated, limit=limit, req_fn=self.req_fn)
-        tasks["exa_free"] = lambda: search_exa_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["firecrawl_keyless"] = lambda: search_firecrawl_keyless(q_dated, limit=limit, req_fn=self.req_fn)
-        tasks["tavily_keyless"] = lambda: search_tavily_keyless(q_web, limit=limit, req_fn=self.req_fn)
+        tasks["exa_free"] = lambda: search_exa_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["bing_rss"] = lambda: search_bing_rss(q_web, limit=limit, req_fn=self.req_fn)
+        tasks["scaff_free"] = lambda: search_scaff_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["you_free"] = lambda: search_you_free(q_web, limit=limit, freshness=freshness, req_fn=self.req_fn)
+        tasks["tavily_keyless"] = lambda: search_tavily_keyless(q_web, limit=limit, req_fn=self.req_fn)
         tasks["ddg_lite"] = lambda: search_ddg_lite(q_web, limit=limit, req_fn=self.req_fn)
+        if not x_mode:
+            tasks["epochal_free"] = lambda: search_epochal_free(q_web, limit=limit, req_fn=self.req_fn)
+            tasks["freeserp"] = lambda: search_freeserp(q_web, limit=limit, req_fn=self.req_fn)
 
         if get_secret("SEARXNG_URL"):
             tasks["searxng"] = lambda: search_searxng(q_web, limit=limit, req_fn=self.req_fn)
@@ -289,6 +299,9 @@ class SearchOrchestrator:
                     after_date=after_date,
                     req_fn=self.req_fn,
                 )
+            if get_secret("CONTEXT_DEV_API_KEY"):
+                tasks["context_dev"] = lambda: search_context_key(q_dated, limit=limit, req_fn=self.req_fn)
+                tasks.pop("context_free", None)
             if get_secret("SERPER_API_KEY"):
                 tasks["serper"] = lambda: search_serper_key(q_dated, limit=limit, req_fn=self.req_fn)
             if get_secret("TAVILY_API_KEY"):

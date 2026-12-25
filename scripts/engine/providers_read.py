@@ -22,6 +22,8 @@ from .http_client import (
 )
 from .models import ReadDocument, SearchError
 from .providers_web import (
+    CONTEXT_SCRAPE_URL,
+    EPOCHAL_FETCH_URL,
     EXA_MCP_URL,
     FIRECRAWL_MCP_URL,
     PARALLEL_MCP_URL,
@@ -191,6 +193,73 @@ def _read_you_extract(url: str, *, req_fn=http_request, timeout: float = 15.0) -
         if hm:
             title = hm.group(1).strip()
     return ReadDocument(url=url, title=sanitize_text(title).strip() or url, content=body, source="you_extract", kind="web")
+
+
+def _read_context_scrape(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Context.dev web/scrape REST API (works keyless out of the box or with CONTEXT_DEV_API_KEY)."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+        secrets = (api_key,)
+    payload = json.dumps({"url": url, "formats": {"markdown": True}}).encode("utf-8")
+    _, _, raw = req_fn(CONTEXT_SCRAPE_URL, method="POST", body=payload, headers=headers, timeout=timeout, secrets=secrets)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    md_obj = data.get("markdown") if isinstance(data, dict) else None
+    body = str(md_obj.get("data") or "") if isinstance(md_obj, dict) else str(md_obj or "")
+    body = sanitize_text(body).strip()
+    if len(body) < 40:
+        raise SearchError("Context.dev scrape returned too little content", code=502)
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    title = sanitize_text(meta.get("title") or data.get("title") or "").strip()
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(
+        url=url,
+        title=title or url,
+        content=body,
+        source="context_dev" if api_key else "context_scrape",
+        kind="web",
+    )
+
+
+def _read_epochal_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Epochal keyless REST fetch (`x-api-key: keyless`) with structured title/author/date metadata."""
+    payload = json.dumps({"url": url}).encode("utf-8")
+    _, _, raw = req_fn(
+        EPOCHAL_FETCH_URL,
+        method="POST",
+        body=payload,
+        headers={
+            "x-api-key": "keyless",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    if not isinstance(data, dict) or data.get("status") == "error":
+        raise SearchError(str(data.get("error") or data.get("message") or "Epochal fetch unavailable")[:160], code=502)
+    body = sanitize_text(data.get("content") or "").strip()
+    if len(body) < 40:
+        raise SearchError("Epochal fetch returned too little content", code=502)
+    title = sanitize_text(data.get("title") or "").strip() or url
+    return ReadDocument(
+        url=url,
+        title=title,
+        content=body,
+        source="epochal_fetch",
+        kind="web",
+        author=sanitize_text(data.get("author") or ""),
+        created_at=str(data.get("published_at") or ""),
+    )
 
 
 def _read_tinyfish_key(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 20.0) -> ReadDocument:
@@ -536,19 +605,26 @@ def read_any_url(
     target_url = _normalize_readable_url(raw)
 
     jina_key = get_secret("JINA_API_KEY")
+    context_key = get_secret("CONTEXT_DEV_API_KEY")
     cascade: list[tuple[str, Any]] = []
     if jina_key:
         cascade.append(("jina_reader", lambda: _read_jina(target_url, api_key=jina_key, req_fn=req_fn)))
+    if context_key:
+        cascade.append(("context_dev", lambda: _read_context_scrape(target_url, api_key=context_key, req_fn=req_fn)))
 
     free_readers = {
         "parallel_fetch": lambda: _read_parallel_fetch(target_url, req_fn=req_fn),
+        "context_scrape": lambda: _read_context_scrape(target_url, api_key="", req_fn=req_fn),
         "markdown_new": lambda: _read_markdown_new(target_url, req_fn=req_fn),
         "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
         "defuddle": lambda: _read_defuddle(target_url, req_fn=req_fn),
         "you_extract": lambda: _read_you_extract(target_url, req_fn=req_fn),
+        "epochal_fetch": lambda: _read_epochal_fetch(target_url, req_fn=req_fn),
         "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
         "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
     }
+    if context_key:
+        free_readers.pop("context_scrape", None)
     ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())
     for pid in ordered_free:
         cascade.append((pid, free_readers[pid]))

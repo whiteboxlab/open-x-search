@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -12,6 +13,17 @@ from .models import SearchError, SearchItem
 from .providers_web import monid_run
 
 NEWSNOW_SOURCES = ("weibo", "zhihu", "v2ex", "ithome", "douyin", "bilibili", "36kr")
+
+
+def _clean_registry_query(query: str) -> str:
+    """Strip Boolean OR/AND operators and search prefixes for package registries that only match literal keywords."""
+    raw = re.sub(r"\b[a-z_]+:\S+", " ", (query or "").strip(), flags=re.I)
+    # Take the primary clause before any Boolean OR so "mcp OR search API" doesn't match packages containing "or"
+    clause = re.split(r"\s+\bOR\b\s+", raw)[0]
+    clause = re.sub(r"\bAND\b", " ", clause)
+    clause = re.sub(r"[\"'()]", " ", clause)
+    words = [w for w in clause.split() if w]
+    return " ".join(words[:5]) if words else (query or "").strip()
 
 
 def search_google_news(query: str, *, lang: str = "zh", limit: int = 10, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
@@ -123,7 +135,8 @@ def search_github_issues(query: str, *, limit: int = 8, req_fn=http_request, tim
 
 def search_npm(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
     """Search npm public registry packages ($0 zero-key JSON)."""
-    url = f"https://registry.npmjs.org/-/v1/search?text={urllib.parse.quote(query)}&size={max(1, min(limit, 20))}"
+    q = _clean_registry_query(query)
+    url = f"https://registry.npmjs.org/-/v1/search?text={urllib.parse.quote(q)}&size={max(1, min(limit, 20))}"
     _, _, raw = req_fn(url, headers={"User-Agent": UA_PY, "Accept": "application/json"}, timeout=timeout)
     data = json.loads(raw.decode("utf-8", "replace"))
     out: list[SearchItem] = []
@@ -152,7 +165,8 @@ def search_npm(query: str, *, limit: int = 6, req_fn=http_request, timeout: floa
 
 def search_crates(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
     """Search Rust crates.io public registry ($0 zero-key JSON)."""
-    url = f"https://crates.io/api/v1/crates?q={urllib.parse.quote(query)}&per_page={max(1, min(limit, 20))}"
+    q = _clean_registry_query(query)
+    url = f"https://crates.io/api/v1/crates?q={urllib.parse.quote(q)}&per_page={max(1, min(limit, 20))}"
     _, _, raw = req_fn(url, headers={"User-Agent": "open-x-search/1.1 (https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"}, timeout=timeout)
     data = json.loads(raw.decode("utf-8", "replace"))
     out: list[SearchItem] = []
@@ -323,7 +337,8 @@ def search_pubmed(query: str, *, limit: int = 6, req_fn=http_request, timeout: f
 
 def search_dockerhub(query: str, *, limit: int = 5, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
     """Docker Hub official public repository search API ($0 zero-key)."""
-    url = f"https://hub.docker.com/v2/search/repositories/?query={urllib.parse.quote(query)}&page_size={max(1, min(limit, 15))}"
+    q = _clean_registry_query(query)
+    url = f"https://hub.docker.com/v2/search/repositories/?query={urllib.parse.quote(q)}&page_size={max(1, min(limit, 15))}"
     _, _, raw = req_fn(url, headers={"User-Agent": UA_PY, "Accept": "application/json"}, timeout=timeout)
     data = json.loads(raw.decode("utf-8", "replace"))
     out: list[SearchItem] = []
@@ -700,7 +715,8 @@ def search_europepmc(query: str, *, limit: int = 6, req_fn=http_request, timeout
 
 def search_nuget(query: str, *, limit: int = 5, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
     """NuGet official public Azure Search JSON API ($0 zero-key .NET/C# packages)."""
-    url = f"https://azuresearch-usnc.nuget.org/query?q={urllib.parse.quote(query)}&take={max(1, min(limit, 15))}"
+    q = _clean_registry_query(query)
+    url = f"https://azuresearch-usnc.nuget.org/query?q={urllib.parse.quote(q)}&take={max(1, min(limit, 15))}"
     _, _, raw = req_fn(
         url,
         headers={"User-Agent": "open-x-search/1.2 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},

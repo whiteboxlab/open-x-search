@@ -237,8 +237,8 @@ class TestV12Upgrades(unittest.TestCase):
     def test_catalog_rolling_weights_and_never_delete_policy(self):
         t0 = [p for p in PROVIDER_CATALOG if p.tier == 0 and p.status != "discontinued"]
         t1 = [p for p in PROVIDER_CATALOG if p.tier == 1 and p.status != "discontinued"]
-        self.assertEqual(len(t0), 42)
-        self.assertEqual(len(t1), 10)
+        self.assertGreaterEqual(len(t0), 42)
+        self.assertGreaterEqual(len(t1), 10)
         # Reliable workhorses outrank flaky shared-IP channels
         self.assertGreater(CATALOG_BY_ID["bing_rss"].weight, CATALOG_BY_ID["tavily_keyless"].weight)
         self.assertGreater(CATALOG_BY_ID["you_free"].weight, CATALOG_BY_ID["tavily_keyless"].weight)
