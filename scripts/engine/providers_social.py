@@ -658,7 +658,7 @@ def search_hf_spaces(query: str, *, limit: int = 6, req_fn=http_request, timeout
     return out
 
 
-def search_europepmc(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 12.0) -> list[SearchItem]:
+def search_europepmc(query: str, *, limit: int = 6, req_fn=http_request, timeout: float = 15.0) -> list[SearchItem]:
     """EMBL-EBI Europe PMC official open-access literature REST API ($0 zero-key)."""
     url = (
         f"https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -740,6 +740,72 @@ def search_nuget(query: str, *, limit: int = 5, req_fn=http_request, timeout: fl
                 snippet=desc[:320],
                 source="nuget",
                 sources=["nuget"],
+                kind="dev",
+            )
+        )
+    return out
+
+
+def search_packagist(query: str, *, limit: int = 5, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
+    """Packagist official PHP/Composer package search API ($0 zero-key JSON)."""
+    q = _clean_registry_query(query)
+    url = f"https://packagist.org/search.json?q={urllib.parse.quote(q)}&per_page={max(1, min(limit, 15))}"
+    _, _, raw = req_fn(
+        url,
+        headers={"User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    out: list[SearchItem] = []
+    for pkg in (data.get("results") or [])[:limit]:
+        if not isinstance(pkg, dict) or not pkg.get("name"):
+            continue
+        name = sanitize_text(pkg["name"]).strip()
+        link = str(pkg.get("url") or f"https://packagist.org/packages/{name}")
+        dl = pkg.get("downloads", 0)
+        fav = pkg.get("favers", 0)
+        desc = sanitize_text(pkg.get("description") or "").strip()
+        out.append(
+            SearchItem(
+                title=f"Packagist: {name} (downloads={dl}, ★{fav})",
+                url=link,
+                snippet=desc[:320],
+                source="packagist",
+                sources=["packagist"],
+                kind="dev",
+            )
+        )
+    return out
+
+
+def search_rubygems(query: str, *, limit: int = 5, req_fn=http_request, timeout: float = 10.0) -> list[SearchItem]:
+    """RubyGems official public JSON package search API ($0 zero-key)."""
+    q = _clean_registry_query(query)
+    url = f"https://rubygems.org/api/v1/search.json?query={urllib.parse.quote(q)}"
+    _, _, raw = req_fn(
+        url,
+        headers={"User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)", "Accept": "application/json"},
+        timeout=timeout,
+    )
+    rows = json.loads(raw.decode("utf-8", "replace"))
+    if not isinstance(rows, list):
+        return []
+    out: list[SearchItem] = []
+    for gem in rows[:limit]:
+        if not isinstance(gem, dict) or not gem.get("name"):
+            continue
+        name = sanitize_text(gem["name"]).strip()
+        ver = sanitize_text(gem.get("version") or "").strip()
+        dl = gem.get("downloads", 0)
+        link = str(gem.get("project_uri") or f"https://rubygems.org/gems/{urllib.parse.quote(name)}")
+        desc = sanitize_text(gem.get("info") or "").strip()
+        out.append(
+            SearchItem(
+                title=f"RubyGem: {name} v{ver} ({dl} downloads)".strip(),
+                url=link,
+                snippet=desc[:320],
+                source="rubygems",
+                sources=["rubygems"],
                 kind="dev",
             )
         )

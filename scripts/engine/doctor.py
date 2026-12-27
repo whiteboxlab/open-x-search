@@ -19,6 +19,7 @@ from .providers_read import (
     _read_exa_fetch,
     _read_firecrawl_scrape,
     _read_jina,
+    _read_keenable_fetch,
     _read_markdown_new,
     _read_monid_tinyfish_fetch,
     _read_parallel_fetch,
@@ -44,11 +45,14 @@ from .providers_social import (
     search_npm,
     search_nuget,
     search_openalex,
+    search_packagist,
     search_pubmed,
+    search_rubygems,
     search_stackexchange,
     search_wikipedia,
 )
 from .providers_web import (
+    search_ateve_key,
     search_bing_rss,
     search_context_free,
     search_context_key,
@@ -61,6 +65,7 @@ from .providers_web import (
     search_freeserp,
     search_jina_key,
     search_keenable,
+    search_keenable_key,
     search_langsearch_key,
     search_linkup_key,
     search_monid_tinyfish_free,
@@ -131,6 +136,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "vxtwitter": lambda: read_x_post(f"https://api.vxtwitter.com/jack/status/{PROBE_TWEET_ID}", req_fn=req_fn),
             "nitter_rss": lambda: fetch_user_tweets_nitter_rss("elonmusk", limit=2, health=hs, req_fn=req_fn),
             "parallel_fetch": lambda: _read_parallel_fetch(PROBE_WEB_URL, req_fn=req_fn),
+            "keenable_fetch": lambda: _read_keenable_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "context_scrape": lambda: _read_context_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "markdown_new": lambda: _read_markdown_new(PROBE_WEB_URL, req_fn=req_fn),
             "firecrawl_scrape": lambda: _read_firecrawl_scrape(PROBE_WEB_URL, req_fn=req_fn),
@@ -151,6 +157,8 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "crates": lambda: search_crates("tokio", limit=2, req_fn=req_fn),
             "dockerhub": lambda: search_dockerhub("nginx", limit=2, req_fn=req_fn),
             "nuget": lambda: search_nuget("openai", limit=2, req_fn=req_fn),
+            "packagist": lambda: search_packagist("openai", limit=2, req_fn=req_fn),
+            "rubygems": lambda: search_rubygems("openai", limit=2, req_fn=req_fn),
             "hf_models": lambda: search_hf_models("qwen", limit=2, req_fn=req_fn),
             "hf_spaces": lambda: search_hf_spaces("agent", limit=2, req_fn=req_fn),
             "hf_datasets": lambda: search_hf_datasets("reasoning", limit=2, req_fn=req_fn),
@@ -180,6 +188,10 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             probes["monid_tinyfish_free"] = lambda: search_monid_tinyfish_free("AI agent", limit=2, req_fn=req_fn)
             probes["monid_tinyfish_fetch"] = lambda: _read_monid_tinyfish_fetch(PROBE_WEB_URL, req_fn=req_fn)
             probes["monid_reddit_free"] = lambda: search_monid_reddit_free("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("KEENABLE_API_KEY"):
+            probes["keenable_key"] = lambda: search_keenable_key("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("ATEVE_API_KEY"):
+            probes["ateve"] = lambda: search_ateve_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TINYFISH_API_KEY"):
             probes["tinyfish"] = lambda: search_tinyfish_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("CONTEXT_DEV_API_KEY"):
@@ -218,7 +230,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
                 hs.record_failure(pid, code=getattr(e, "code", None), error=str(e), retry_after=getattr(e, "retry_after", None))
                 return pid, {"ok": False, "items": 0, "latency_ms": ms, "error_kind": kind, "error": str(e)[:140]}
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             futs = [pool.submit(_probe_one, pid, fn) for pid, fn in probes.items()]
             for fut in concurrent.futures.as_completed(futs):
                 pid, res = fut.result()
@@ -267,7 +279,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
     configured_tier1 = [r for r in active_tier1 if r["configured"]]
     missing_top_recs = [
         r for r in active_tier1
-        if not r["configured"] and r["id"] in ("monid_x_free", "tinyfish", "context_dev", "serper", "tavily", "exa", "firecrawl")
+        if not r["configured"] and r["id"] in ("keenable_key", "ateve", "monid_x_free", "tinyfish", "context_dev", "serper", "tavily", "exa", "firecrawl")
     ]
 
     return {

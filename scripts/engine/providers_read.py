@@ -22,10 +22,13 @@ from .http_client import (
 )
 from .models import ReadDocument, SearchError
 from .providers_web import (
+    ATEVE_FETCH_URL,
     CONTEXT_SCRAPE_URL,
     EPOCHAL_FETCH_URL,
     EXA_MCP_URL,
     FIRECRAWL_MCP_URL,
+    KEENABLE_FETCH_URL,
+    KEENABLE_PUBLIC_FETCH_URL,
     PARALLEL_MCP_URL,
     TINYFISH_FETCH_URL,
     YOU_MCP_URL,
@@ -260,6 +263,69 @@ def _read_epochal_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0)
         author=sanitize_text(data.get("author") or ""),
         created_at=str(data.get("published_at") or ""),
     )
+
+
+def _read_keenable_fetch(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Keenable REST page fetch (keyless /v1/fetch/public or keyed /v1/fetch with X-API-Key)."""
+    endpoint = KEENABLE_FETCH_URL if api_key else KEENABLE_PUBLIC_FETCH_URL
+    headers = {
+        "Content-Type": "application/json",
+        "X-Keenable-Title": "open-x-search",
+        "Accept": "application/json",
+        "User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["X-API-Key"] = api_key
+        secrets = (api_key,)
+    payload = json.dumps({"urls": [url]}).encode("utf-8")
+    _, _, raw = req_fn(endpoint, method="POST", body=payload, headers=headers, timeout=timeout, secrets=secrets)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    if not rows or not isinstance(rows[0], dict):
+        raise SearchError("Keenable fetch returned empty results", code=502)
+    row = rows[0]
+    if row.get("error"):
+        raise SearchError(str(row.get("error"))[:160], code=502)
+    body = sanitize_text(row.get("content") or row.get("markdown") or "").strip()
+    if len(body) < 40:
+        raise SearchError("Keenable fetch returned too little content", code=502)
+    title = sanitize_text(row.get("title") or "").strip() or url
+    return ReadDocument(
+        url=url,
+        title=title,
+        content=body,
+        source="keenable_key" if api_key else "keenable_fetch",
+        kind="web",
+        created_at=str(row.get("published_at") or ""),
+    )
+
+
+def _read_ateve_key(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 16.0) -> ReadDocument:
+    """Ateve official Fetch API (1,000 free fetches/day, Markdown body)."""
+    key = (api_key or get_secret("ATEVE_API_KEY")).strip()
+    if not key:
+        raise SearchError("ATEVE_API_KEY not configured.", code=401)
+    payload = json.dumps({"url": url}).encode("utf-8")
+    _, _, raw = req_fn(
+        ATEVE_FETCH_URL,
+        method="POST",
+        body=payload,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    body = sanitize_text(data.get("content") or "").strip() if isinstance(data, dict) else ""
+    if len(body) < 40:
+        raise SearchError("Ateve fetch returned too little content", code=502)
+    title = sanitize_text(data.get("title") or "").strip() or url
+    return ReadDocument(url=url, title=title, content=body, source="ateve", kind="web")
 
 
 def _read_tinyfish_key(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 20.0) -> ReadDocument:
@@ -605,15 +671,22 @@ def read_any_url(
     target_url = _normalize_readable_url(raw)
 
     jina_key = get_secret("JINA_API_KEY")
+    keenable_key = get_secret("KEENABLE_API_KEY")
     context_key = get_secret("CONTEXT_DEV_API_KEY")
+    ateve_key = get_secret("ATEVE_API_KEY")
     cascade: list[tuple[str, Any]] = []
+    if keenable_key:
+        cascade.append(("keenable_key", lambda: _read_keenable_fetch(target_url, api_key=keenable_key, req_fn=req_fn)))
     if jina_key:
         cascade.append(("jina_reader", lambda: _read_jina(target_url, api_key=jina_key, req_fn=req_fn)))
     if context_key:
         cascade.append(("context_dev", lambda: _read_context_scrape(target_url, api_key=context_key, req_fn=req_fn)))
+    if ateve_key:
+        cascade.append(("ateve", lambda: _read_ateve_key(target_url, api_key=ateve_key, req_fn=req_fn)))
 
     free_readers = {
         "parallel_fetch": lambda: _read_parallel_fetch(target_url, req_fn=req_fn),
+        "keenable_fetch": lambda: _read_keenable_fetch(target_url, api_key="", req_fn=req_fn),
         "context_scrape": lambda: _read_context_scrape(target_url, api_key="", req_fn=req_fn),
         "markdown_new": lambda: _read_markdown_new(target_url, req_fn=req_fn),
         "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
@@ -623,6 +696,8 @@ def read_any_url(
         "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
         "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
     }
+    if keenable_key:
+        free_readers.pop("keenable_fetch", None)
     if context_key:
         free_readers.pop("context_scrape", None)
     ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())

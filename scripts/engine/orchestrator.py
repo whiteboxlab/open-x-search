@@ -36,11 +36,14 @@ from .providers_social import (
     search_npm,
     search_nuget,
     search_openalex,
+    search_packagist,
     search_pubmed,
+    search_rubygems,
     search_stackexchange,
     search_wikipedia,
 )
 from .providers_web import (
+    search_ateve_key,
     search_bing_rss,
     search_context_free,
     search_context_key,
@@ -53,6 +56,7 @@ from .providers_web import (
     search_freeserp,
     search_jina_key,
     search_keenable,
+    search_keenable_key,
     search_langsearch_key,
     search_linkup_key,
     search_monid_tinyfish_free,
@@ -291,6 +295,18 @@ class SearchOrchestrator:
                     tasks["monid_x_free"] = lambda ad=ad: search_monid_x_free(
                         query, limit=min(limit, 10), after_date=ad, req_fn=self.req_fn
                     )
+            if get_secret("KEENABLE_API_KEY"):
+                tasks["keenable_key"] = lambda: search_keenable_key(q_dated, limit=limit, req_fn=self.req_fn)
+                tasks.pop("keenable", None)
+            if get_secret("ATEVE_API_KEY"):
+                tasks["ateve"] = lambda: search_ateve_key(
+                    query,
+                    limit=limit,
+                    include_domains=("x.com", "twitter.com") if x_mode else None,
+                    after_date=after_date,
+                    freshness=freshness,
+                    req_fn=self.req_fn,
+                )
             if get_secret("TINYFISH_API_KEY"):
                 tasks["tinyfish"] = lambda: search_tinyfish_key(
                     query,
@@ -528,6 +544,8 @@ class SearchOrchestrator:
             tasks["crates"] = lambda: search_crates(query, limit=min(limit, 5), req_fn=self.req_fn)
             tasks["dockerhub"] = lambda: search_dockerhub(query, limit=min(limit, 5), req_fn=self.req_fn)
             tasks["nuget"] = lambda: search_nuget(query, limit=min(limit, 5), req_fn=self.req_fn)
+            tasks["packagist"] = lambda: search_packagist(query, limit=min(limit, 5), req_fn=self.req_fn)
+            tasks["rubygems"] = lambda: search_rubygems(query, limit=min(limit, 5), req_fn=self.req_fn)
         if sc == "ai":
             tasks["hf_models"] = lambda: search_hf_models(query, limit=min(limit, 8), req_fn=self.req_fn)
             tasks["hf_datasets"] = lambda: search_hf_datasets(query, limit=min(limit, 6), req_fn=self.req_fn)

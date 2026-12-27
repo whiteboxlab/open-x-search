@@ -153,6 +153,9 @@ _TRANSIENT_NET_KEYWORDS = (
     "remotedisconnected",
     "incomplete read",
     "badstatusline",
+    "10054",
+    "forcibly closed",
+    "远程主机强迫关闭",
 )
 
 

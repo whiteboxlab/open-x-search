@@ -23,6 +23,11 @@ from .models import SearchError, SearchItem
 
 PARALLEL_MCP_URL = "https://mcp.parallel.ai/mcp"
 KEENABLE_PUBLIC_URL = "https://api.keenable.ai/v1/search/public"
+KEENABLE_API_URL = "https://api.keenable.ai/v1/search"
+KEENABLE_PUBLIC_FETCH_URL = "https://api.keenable.ai/v1/fetch/public"
+KEENABLE_FETCH_URL = "https://api.keenable.ai/v1/fetch"
+ATEVE_SEARCH_URL = "https://api.ateve.ai/v1/search"
+ATEVE_FETCH_URL = "https://api.ateve.ai/v1/fetch"
 EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 YOU_MCP_URL = "https://api.you.com/mcp/free"
 TAVILY_API_URL = "https://api.tavily.com/search"
@@ -169,20 +174,54 @@ def search_parallel_free(query: str, *, limit: int = 10, req_fn=http_request, ti
     return out
 
 
-def search_keenable(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
-    """Official keyless public JSON search API (no HTML scraping)."""
-    body = json.dumps({"query": query, "max_results": max(1, min(limit, 20))}).encode("utf-8")
+def search_keenable(
+    query: str,
+    *,
+    limit: int = 10,
+    api_key: str = "",
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> list[SearchItem]:
+    """Keenable official JSON search API (keyless /v1/search/public or keyed /v1/search with native site & published_after)."""
+    clean_q = (query or "").strip()
+    payload: dict[str, Any] = {"max_results": max(1, min(limit, 20))}
+    m_site = re.search(r"\bsite:([A-Za-z0-9._\-]+)\b", clean_q, re.I)
+    if m_site:
+        site_dom = m_site.group(1).lower()
+        if site_dom == "twitter.com":
+            site_dom = "x.com"
+        stripped = re.sub(r"\bsite:[A-Za-z0-9._\-]+\b", "", clean_q, count=1, flags=re.I)
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if stripped:
+            clean_q = stripped
+            payload["site"] = site_dom
+    m_after = re.search(r"\bafter:(\d{4}-\d{2}-\d{2})\b", clean_q, re.I)
+    if m_after:
+        payload["published_after"] = m_after.group(1)
+        stripped = re.sub(r"\bafter:\d{4}-\d{2}-\d{2}\b", "", clean_q, count=1, flags=re.I)
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if stripped:
+            clean_q = stripped
+    payload["query"] = clean_q
+    source = "keenable_key" if api_key else "keenable"
+    url = KEENABLE_API_URL if api_key else KEENABLE_PUBLIC_URL
+    headers = {
+        "Content-Type": "application/json",
+        "X-Keenable-Title": "open-x-search",
+        "User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)",
+        "Accept": "application/json",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["X-API-Key"] = api_key
+        secrets = (api_key,)
     _, _, raw = req_fn(
-        KEENABLE_PUBLIC_URL,
+        url,
         method="POST",
-        body=body,
-        headers={
-            "Content-Type": "application/json",
-            "X-Keenable-Title": "open-x-search",
-            "User-Agent": UA_PY,
-            "Accept": "application/json",
-        },
+        body=json.dumps(payload).encode("utf-8"),
+        headers=headers,
         timeout=timeout,
+        secrets=secrets,
     )
     data = json.loads(raw.decode("utf-8", "replace"))
     rows = data.get("results") or []
@@ -192,13 +231,21 @@ def search_keenable(query: str, *, limit: int = 10, req_fn=http_request, timeout
             continue
         out.append(
             _make_item(
-                "keenable",
+                source,
                 r.get("title") or "",
                 r.get("url") or "",
                 r.get("snippet") or r.get("description") or "",
+                r.get("published_at") or r.get("published") or r.get("date") or "",
             )
         )
     return out
+
+
+def search_keenable_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    key = get_secret("KEENABLE_API_KEY")
+    if not key:
+        raise SearchError("KEENABLE_API_KEY not configured.", code=401)
+    return search_keenable(query, limit=limit, api_key=key, req_fn=req_fn, timeout=timeout)
 
 
 def search_exa_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 16.0) -> list[SearchItem]:
@@ -886,6 +933,70 @@ def search_tinyfish_key(
             r.get("url") or "",
             r.get("snippet") or r.get("description") or "",
             r.get("date") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_ateve_key(
+    query: str,
+    *,
+    limit: int = 10,
+    include_domains: tuple[str, ...] | None = None,
+    after_date: str | None = None,
+    freshness: str | None = None,
+    req_fn=http_request,
+    timeout: float = 15.0,
+) -> list[SearchItem]:
+    """Ateve official AI search API (1,000 free searches/day, no credit card)."""
+    key = get_secret("ATEVE_API_KEY")
+    if not key:
+        raise SearchError("ATEVE_API_KEY not configured.", code=401)
+    clean_q = (query or "").strip()
+    domains = list(include_domains or ())
+    if not domains and re.search(r"\bsite:(?:x|twitter)\.com\b", clean_q, re.I):
+        stripped = re.sub(r"\bsite:(?:x|twitter)\.com\b", "", clean_q, flags=re.I)
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if stripped:
+            clean_q = stripped
+            domains = ["x.com", "twitter.com"]
+    eff_after = after_date
+    m_after = re.search(r"\bafter:(\d{4}-\d{2}-\d{2})\b", clean_q, re.I)
+    if m_after:
+        if not eff_after:
+            eff_after = m_after.group(1)
+        clean_q = re.sub(r"\bafter:\d{4}-\d{2}-\d{2}\b", "", clean_q, flags=re.I)
+        clean_q = re.sub(r"\s+", " ", clean_q).strip() or query.strip()
+    payload: dict[str, Any] = {"query": clean_q[:1800], "max_results": max(1, min(limit, 25))}
+    if domains:
+        payload["include_domains"] = domains
+    if eff_after:
+        payload["date_range"] = f"{eff_after}.."
+    elif freshness in ("day", "week", "month", "year"):
+        payload["date_range"] = freshness
+    _, _, raw = req_fn(
+        ATEVE_SEARCH_URL,
+        method="POST",
+        body=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-x-search/1.4 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            "ateve",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("published_at") or "",
         )
         for r in rows[:limit]
         if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
