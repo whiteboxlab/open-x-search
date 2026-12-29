@@ -44,6 +44,7 @@ CONTEXT_SCRAPE_URL = "https://api.context.dev/v1/web/scrape"
 EPOCHAL_SEARCH_URL = "https://api.epochal.com/v1/search"
 EPOCHAL_FETCH_URL = "https://api.epochal.com/v1/fetch"
 SCAFF_SEARCH_URL = "https://search.scaff.dev/api/search"
+AGENTSEARCH_MCP_URL = "https://relay.agentsearchhq.com/mcp"
 FREESERP_API_URL = "https://freeserp.ai/api.php"
 MONID_API_BASE = "https://api.monid.ai"
 
@@ -80,6 +81,17 @@ def _extract_firecrawl_rows(parsed: Any) -> list[dict[str, Any]]:
     return []
 
 
+_X_CHROME_NOISE_RE = re.compile(
+    r"(?:\[\s*(?:Log\s*in|Sign\s*up)\s*\]\([^)]+\)\s*)+",
+    re.I,
+)
+
+
+def _clean_x_snippet(text: str) -> str:
+    cleaned = _X_CHROME_NOISE_RE.sub("", sanitize_text(text)).strip()
+    return re.sub(r"\s+", " ", cleaned)
+
+
 def _make_item(source: str, title: str, url: str, snippet: str = "", published: str = "") -> SearchItem:
     clean_url = (url or "").strip()
     parsed_x = try_extract_tweet_id(clean_url)
@@ -88,7 +100,7 @@ def _make_item(source: str, title: str, url: str, snippet: str = "", published: 
         return SearchItem(
             title=sanitize_text(title),
             url=f"https://x.com/{handle or 'i'}/status/{tid}",
-            snippet=sanitize_text(snippet)[:420],
+            snippet=_clean_x_snippet(snippet)[:420],
             source=source,
             sources=[source],
             published=sanitize_text(published),
@@ -576,6 +588,94 @@ def search_scaff_free(query: str, *, limit: int = 10, req_fn=http_request, timeo
         for r in rows[:limit]
         if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
     ]
+
+
+def _call_agentsearch_tool(
+    tool_name: str,
+    query: str,
+    *,
+    source_id: str,
+    kind_override: str = "",
+    limit: int = 10,
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> list[SearchItem]:
+    """Call AgentSearch hosted keyless MCP (`agentsearch_web_search` or `agentsearch_news_search`)."""
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": tool_name,
+            "arguments": {"query": query[:400], "max_results": max(1, min(limit, 15))},
+        },
+    }).encode("utf-8")
+    _, _, raw = req_fn(
+        AGENTSEARCH_MCP_URL,
+        method="POST",
+        body=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "User-Agent": "open-x-search/1.5 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+    )
+    obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+    res_obj = obj.get("result") or {}
+    content = res_obj.get("content") or []
+    txt_all = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+    if res_obj.get("isError"):
+        code = 429 if ("rate" in txt_all.lower() or "limit" in txt_all.lower() or "quota" in txt_all.lower()) else 503
+        raise SearchError(txt_all[:180] or "AgentSearch MCP error", code=code)
+    try:
+        parsed = json.loads(txt_all) if txt_all else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    rows = parsed.get("results") or [] if isinstance(parsed, dict) else []
+    out: list[SearchItem] = []
+    for r in rows[:limit]:
+        if not isinstance(r, dict):
+            continue
+        u = str(r.get("url") or "").strip()
+        if not u or _is_noise_url(u):
+            continue
+        item = _make_item(
+            source_id,
+            r.get("title") or "",
+            u,
+            r.get("content") or r.get("snippet") or r.get("description") or "",
+            r.get("published_date") or r.get("published") or "",
+        )
+        if kind_override and item.kind != "x":
+            item.kind = kind_override
+        out.append(item)
+    return out
+
+
+def search_agentsearch_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """AgentSearch keyless hosted MCP web & X search."""
+    return _call_agentsearch_tool(
+        "agentsearch_web_search",
+        query,
+        source_id="agentsearch_free",
+        limit=limit,
+        req_fn=req_fn,
+        timeout=timeout,
+    )
+
+
+def search_agentsearch_news(query: str, *, limit: int = 8, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """AgentSearch keyless hosted MCP live EN/CN news search."""
+    return _call_agentsearch_tool(
+        "agentsearch_news_search",
+        query,
+        source_id="agentsearch_news",
+        kind_override="news",
+        limit=limit,
+        req_fn=req_fn,
+        timeout=timeout,
+    )
 
 
 def search_freeserp(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:

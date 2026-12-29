@@ -635,6 +635,19 @@ def _read_github_readme(url: str, *, req_fn=http_request, timeout: float = 10.0)
                 return ReadDocument(url=url, title=f"{owner}/{repo} ({fname})", content=text, source="github_raw", kind="web")
         except Exception:
             continue
+    # Official GitHub REST raw README fallback if raw.githubusercontent.com had a transient network hiccup
+    try:
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/readme"
+        _, _, raw = req_fn(
+            api_url,
+            headers={"User-Agent": "open-x-search/1.5", "Accept": "application/vnd.github.raw+json"},
+            timeout=timeout,
+        )
+        text = sanitize_text(raw.decode("utf-8", "replace")).strip()
+        if len(text) >= 40:
+            return ReadDocument(url=url, title=f"{owner}/{repo} (README)", content=text, source="github_api", kind="web")
+    except Exception:
+        pass
     return None
 
 

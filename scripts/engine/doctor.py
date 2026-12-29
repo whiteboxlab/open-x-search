@@ -52,6 +52,8 @@ from .providers_social import (
     search_wikipedia,
 )
 from .providers_web import (
+    search_agentsearch_free,
+    search_agentsearch_news,
     search_ateve_key,
     search_bing_rss,
     search_context_free,
@@ -126,6 +128,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "exa_free": lambda: search_exa_free("AI agent", limit=3, req_fn=req_fn),
             "firecrawl_keyless": lambda: search_firecrawl_keyless("AI agent", limit=3, req_fn=req_fn),
             "epochal_free": lambda: search_epochal_free("AI agent", limit=3, req_fn=req_fn),
+            "agentsearch_free": lambda: search_agentsearch_free("AI agent", limit=3, req_fn=req_fn),
             "scaff_free": lambda: search_scaff_free("AI agent", limit=3, req_fn=req_fn),
             "freeserp": lambda: search_freeserp("AI agent", limit=3, req_fn=req_fn),
             "tavily_keyless": lambda: search_tavily_keyless("AI agent", limit=3, req_fn=req_fn),
@@ -148,6 +151,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "direct_html": lambda: _read_direct_html(PROBE_WEB_URL, req_fn=req_fn),
             "trends24": lambda: fetch_x_trends_free("global", count=3, req_fn=req_fn),
             "google_news": lambda: search_google_news("AI", lang="en", limit=3, req_fn=req_fn),
+            "agentsearch_news": lambda: search_agentsearch_news("AI", limit=3, req_fn=req_fn),
             "newsnow": lambda: fetch_newsnow_hot("weibo", limit=3, req_fn=req_fn),
             "hn": lambda: search_hn("AI", limit=3, req_fn=req_fn),
             "github": lambda: search_github("open-x-search", limit=2, req_fn=req_fn),

@@ -36,6 +36,7 @@ from engine.doctor import build_doctor_report  # noqa: E402
 from engine.health import HealthStore  # noqa: E402
 from engine.http_client import UA_PY, http_request  # noqa: E402
 from engine.providers_web import (  # noqa: E402
+    search_agentsearch_free,
     search_bing_rss,
     search_context_free,
     search_exa_free,
@@ -59,6 +60,7 @@ CORE_X_WORKHORSES = (
     "keenable",
     "exa_free",
     "firecrawl_keyless",
+    "agentsearch_free",
     "scaff_free",
     "tavily_keyless",
     "bing_rss",
@@ -148,6 +150,7 @@ def probe_x_recall(*, req_fn=http_request) -> dict[str, dict[str, Any]]:
         "keenable": lambda: search_keenable("site:x.com OpenAI", limit=5, req_fn=req_fn),
         "exa_free": lambda: search_exa_free("site:x.com OpenAI", limit=5, req_fn=req_fn),
         "firecrawl_keyless": lambda: search_firecrawl_keyless("site:x.com OpenAI", limit=5, req_fn=req_fn),
+        "agentsearch_free": lambda: search_agentsearch_free("site:x.com OpenAI", limit=5, req_fn=req_fn),
         "scaff_free": lambda: search_scaff_free("site:x.com OpenAI", limit=5, req_fn=req_fn),
         "tavily_keyless": lambda: search_tavily_keyless("site:x.com OpenAI", limit=5, req_fn=req_fn),
         "bing_rss": lambda: search_bing_rss("site:x.com OpenAI", limit=5, req_fn=req_fn),

@@ -75,6 +75,15 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         weight=1.22,
     ),
     ProviderSpec(
+        id="agentsearch_free",
+        name="AgentSearch Hosted MCP (Free)",
+        tier=0,
+        capabilities=("x_search", "web_search"),
+        free_quota="Keyless hosted MCP (no key)",
+        highlight="Fast EN/CN web & site:x.com search with clean JSON snippets and zero signup",
+        weight=1.20,
+    ),
+    ProviderSpec(
         id="scaff_free",
         name="Scaff Search JSON",
         tier=0,
@@ -89,8 +98,8 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         tier=0,
         capabilities=("x_search", "web_search"),
         free_quota="Keyless daily IP allowance",
-        highlight="Supports freshness filter with solid EN/CN web recall (~78% on shared IPs)",
-        weight=1.08,
+        highlight="Supports freshness filter with solid EN/CN web recall (~73% on shared IPs)",
+        weight=1.05,
     ),
     ProviderSpec(
         id="freeserp",
@@ -108,7 +117,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         capabilities=("x_search", "web_search"),
         free_quota="Keyless IP allowance",
         highlight="High Chinese & English recall on clean IPs; auto-cools gracefully on shared-IP 429",
-        weight=0.78,
+        weight=0.72,
     ),
     ProviderSpec(
         id="ddg_lite",
@@ -280,6 +289,15 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         free_quota="Unlimited EN/CN live news RSS ($0)",
         highlight="Up to 100 real-time Chinese & English news stories per query",
         weight=1.15,
+    ),
+    ProviderSpec(
+        id="agentsearch_news",
+        name="AgentSearch News MCP (Free)",
+        tier=0,
+        capabilities=("news",),
+        free_quota="Keyless hosted MCP ($0)",
+        highlight="Real-time EN/CN news search complementing Google News RSS with clean excerpts",
+        weight=1.12,
     ),
     ProviderSpec(
         id="newsnow",

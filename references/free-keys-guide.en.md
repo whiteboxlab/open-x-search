@@ -1,6 +1,6 @@
 # Optional Free API Keys Guide (No Credit Card Required)
 
-Out of the box, **51 zero-key free channels** work immediately after installation. You can stay 100% zero-key free forever, or optionally claim any of the free no-credit-card quotas below for higher Google SERP precision, headless webpage rendering, or dedicated monthly limits.
+Out of the box, **53 zero-key free channels** work immediately after installation. You can stay 100% zero-key free forever, or optionally claim any of the free no-credit-card quotas below for higher Google SERP precision, headless webpage rendering, or dedicated monthly limits.
 
 Every active service listed here offers a free tier with **no credit card required**.
 

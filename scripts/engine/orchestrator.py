@@ -43,6 +43,8 @@ from .providers_social import (
     search_wikipedia,
 )
 from .providers_web import (
+    search_agentsearch_free,
+    search_agentsearch_news,
     search_ateve_key,
     search_bing_rss,
     search_context_free,
@@ -270,6 +272,7 @@ class SearchOrchestrator:
         tasks["firecrawl_keyless"] = lambda: search_firecrawl_keyless(q_dated, limit=limit, req_fn=self.req_fn)
         tasks["exa_free"] = lambda: search_exa_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["bing_rss"] = lambda: search_bing_rss(q_web, limit=limit, req_fn=self.req_fn)
+        tasks["agentsearch_free"] = lambda: search_agentsearch_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["scaff_free"] = lambda: search_scaff_free(q_web, limit=limit, req_fn=self.req_fn)
         tasks["you_free"] = lambda: search_you_free(q_web, limit=limit, freshness=freshness, req_fn=self.req_fn)
         tasks["tavily_keyless"] = lambda: search_tavily_keyless(q_web, limit=limit, req_fn=self.req_fn)
@@ -527,6 +530,7 @@ class SearchOrchestrator:
             tasks["wikipedia"] = lambda: search_wikipedia(query, lang=effective_lang, limit=3, req_fn=self.req_fn)
         if sc in ("all", "news"):
             tasks["google_news"] = lambda: search_google_news(query, lang=effective_lang, limit=min(limit, 10), req_fn=self.req_fn)
+            tasks["agentsearch_news"] = lambda: search_agentsearch_news(query, limit=min(limit, 8), req_fn=self.req_fn)
         if sc == "news":
             news_q = f"{query} 最新中文新闻" if (want_cn or effective_lang.lower().startswith("zh")) else f"{query} latest news"
             tasks["parallel_free"] = lambda: search_parallel_free(news_q, limit=min(limit, 8), req_fn=self.req_fn)

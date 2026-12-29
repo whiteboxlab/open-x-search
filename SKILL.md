@@ -3,7 +3,7 @@ name: open-x-search
 description: >-
   Zero-login, zero-cookie, multi-engine X (Twitter), general web, and AI
   research meta-search engine plus a universal webpage and X Article reader.
-  Works out of the box with 51 zero-key free channels (concurrent fan-out,
+  Works out of the box with 53 zero-key free channels (concurrent fan-out,
   dynamic health ranking, soft deadline hedging, Snowflake tweet timestamp
   decoding, bot-wall reader failover, cross-source deduplication, and silent X
   engagement enrichment) and optionally lets users claim 13 free no-credit-card
@@ -19,7 +19,7 @@ Zero-dependency Python (3.10+ stdlib only) search and reading tool for AI agents
 ## Core Principles for the Agent
 
 1. **Zero noise by default**: Never dump raw HTTP 429/503 errors or internal retry logs at the user unless they explicitly ask for diagnostics (`--verbose` or `doctor`). The script automatically runs channels in parallel, cools down rate-limited endpoints, and recovers them when cooldown expires.
-2. **Pure free first, let the user decide on optional free-quota keys**: All 51 Tier 0 zero-key channels work immediately after installation with zero signup. Always answer the user's search/read request first. On first run or when the user asks for higher recall/speed, briefly ask whether they prefer staying 100% zero-key free or want to claim 1–3 optional free no-credit-card API quotas (pointing them to `xsearch doctor` or `references/free-keys-guide.md`).
+2. **Pure free first, let the user decide on optional free-quota keys**: All 53 Tier 0 zero-key channels work immediately after installation with zero signup. Always answer the user's search/read request first. On first run or when the user asks for higher recall/speed, briefly ask whether they prefer staying 100% zero-key free or want to claim 1–3 optional free no-credit-card API quotas (pointing them to `xsearch doctor` or `references/free-keys-guide.md`).
 3. **Always prefer `--json` when chaining analysis**: Parse structured JSON cleanly, cite original X/web URLs, and never invent engagement numbers.
 4. **Never expose secrets**: Keys are stored via `setup --set KEY=VALUE` in user config (or environment variables) and are automatically masked in output and errors.
 
@@ -86,7 +86,7 @@ python scripts/xsearch.py trends --source all --limit 8
 Run `doctor` when the user asks what search engines are enabled, why a filter returned few results, or how to upgrade for free without a credit card.
 
 ```bash
-# Instant offline status of all 51 Tier-0 free channels + 13 active optional free-quota keys
+# Instant offline status of all 53 Tier-0 free channels + 13 active optional free-quota keys
 python scripts/xsearch.py doctor
 
 # Live-probe every channel with latency, item counts, and dynamic effective weights
@@ -115,6 +115,6 @@ If the user wants MCP tool registration in Claude Desktop, Cursor, OpenCode, or 
 When a user installs this skill for the first time or asks how to get the best search quality:
 
 1. Run `xsearch doctor` (or `python scripts/xsearch.py doctor`) and summarize in plain language:
-   - **Pure zero-key free mode (already active)**: 51 zero-key free channels covering X search/reading/articles/replies, proxy-resilient general web search (`Parallel MCP`, `Context.dev keyless`, `Keenable` with native `site` & `published_after`, `Firecrawl`, `Exa`, `Bing RSS`, `Epochal keyless`, `Scaff Search`, `You.com`, `FreeSerp`, `Tavily`, `DuckDuckGo Lite`), 11 anti-bot webpage-to-Markdown readers (`Parallel`, `Keenable fetch`, `Context.dev scrape`, `markdown.new`, `Firecrawl`, `defuddle.md`, `You.com extract`, `Epochal fetch`, `Exa`, `Jina`, local HTML) + GitHub/Wikipedia/HN fast paths, multi-engine news, dev/code/packages (`GitHub Repos & Issues`, `StackExchange`, `npm`, `Crates.io`, `Docker Hub`, `NuGet`, `Packagist`, `RubyGems`, `HN`, `Lobste.rs`), AI models/datasets/spaces (`Hugging Face Hub`), and academic papers (`HF Papers`, `arXiv`, `OpenAlex`, `Europe PMC`, `PubMed`, `CrossRef`).
+   - **Pure zero-key free mode (already active)**: 53 zero-key free channels covering X search/reading/articles/replies, proxy-resilient general web search (`Parallel MCP`, `Context.dev keyless`, `Keenable` with native `site` & `published_after`, `Firecrawl`, `Exa`, `Bing RSS`, `Epochal keyless`, `AgentSearch MCP`, `Scaff Search`, `You.com`, `FreeSerp`, `Tavily`, `DuckDuckGo Lite`), 11 anti-bot webpage-to-Markdown readers (`Parallel`, `Keenable fetch`, `Context.dev scrape`, `markdown.new`, `Firecrawl`, `defuddle.md`, `You.com extract`, `Epochal fetch`, `Exa`, `Jina`, local HTML) + GitHub/Wikipedia/HN fast paths, multi-engine news (`Google News RSS`, `AgentSearch News`), dev/code/packages (`GitHub Repos & Issues`, `StackExchange`, `npm`, `Crates.io`, `Docker Hub`, `NuGet`, `Packagist`, `RubyGems`, `HN`, `Lobste.rs`), AI models/datasets/spaces (`Hugging Face Hub`), and academic papers (`HF Papers`, `arXiv`, `OpenAlex`, `Europe PMC`, `PubMed`, `CrossRef`).
    - **Optional free no-credit-card quotas (user's choice)**: Read [free-keys-guide.md](references/free-keys-guide.md) (Chinese) or [free-keys-guide.en.md](references/free-keys-guide.en.md) (English) and let the user choose whether to stay 100% zero-key or claim 1–3 free quotas (`KEENABLE_API_KEY`, `ATEVE_API_KEY`, `SERPER_API_KEY`, `MONID_API_KEY`, `TINYFISH_API_KEY`, `CONTEXT_DEV_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`, etc.).
 2. Let the user run interactive `xsearch setup` (hidden prompt, leaves no shell history), or set an OS environment variable, or pass `xsearch setup --set KEY=VALUE`.
