@@ -14,6 +14,7 @@ MANAGED_KEYS: tuple[str, ...] = (
     "TWITTERAPI_IO_KEY",
     "KEENABLE_API_KEY",
     "MONID_API_KEY",
+    "TREG_API_KEY",
     "ATEVE_API_KEY",
     "TINYFISH_API_KEY",
     "CONTEXT_DEV_API_KEY",

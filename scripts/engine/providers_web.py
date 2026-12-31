@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -45,6 +46,8 @@ EPOCHAL_SEARCH_URL = "https://api.epochal.com/v1/search"
 EPOCHAL_FETCH_URL = "https://api.epochal.com/v1/fetch"
 SCAFF_SEARCH_URL = "https://search.scaff.dev/api/search"
 AGENTSEARCH_MCP_URL = "https://relay.agentsearchhq.com/mcp"
+AIVIBE_MCP_URL = "https://search.ai-vibe.org/gradio_api/mcp/"
+TREG_CALL_BASE = "https://treg.to/call"
 FREESERP_API_URL = "https://freeserp.ai/api.php"
 MONID_API_BASE = "https://api.monid.ai"
 
@@ -676,6 +679,213 @@ def search_agentsearch_news(query: str, *, limit: int = 8, req_fn=http_request, 
         req_fn=req_fn,
         timeout=timeout,
     )
+
+
+_AIVIBE_SESSION_LOCK = threading.Lock()
+_AIVIBE_SESSION_ID = ""
+
+
+def _reset_aivibe_session() -> None:
+    global _AIVIBE_SESSION_ID
+    with _AIVIBE_SESSION_LOCK:
+        _AIVIBE_SESSION_ID = ""
+
+
+def call_aivibe_mcp(
+    tool_name: str,
+    arguments: dict[str, Any],
+    *,
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> dict[str, Any]:
+    """Call public Streamable-HTTP MCP at search.ai-vibe.org with cached Mcp-Session-Id & auto-reinit."""
+    global _AIVIBE_SESSION_ID
+    base_hdrs = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "User-Agent": "open-x-search/1.6 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+
+    def _ensure_sid(force: bool = False) -> str:
+        global _AIVIBE_SESSION_ID
+        # Never leak cached session across mocked unit tests
+        use_cache = req_fn is http_request
+        if use_cache and not force:
+            with _AIVIBE_SESSION_LOCK:
+                if _AIVIBE_SESSION_ID:
+                    return _AIVIBE_SESSION_ID
+        init_body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "open-x-search", "version": "1.6"},
+            },
+        }).encode("utf-8")
+        _, resp_hdrs, _ = req_fn(AIVIBE_MCP_URL, method="POST", body=init_body, headers=base_hdrs, timeout=min(timeout, 10.0))
+        sid = (resp_hdrs or {}).get("mcp-session-id") or ""
+        if use_cache and sid:
+            with _AIVIBE_SESSION_LOCK:
+                _AIVIBE_SESSION_ID = sid
+        return sid
+
+    call_body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments},
+    }).encode("utf-8")
+
+    for attempt in range(2):
+        sid = _ensure_sid(force=attempt > 0)
+        hdrs = dict(base_hdrs)
+        if sid:
+            hdrs["Mcp-Session-Id"] = sid
+        try:
+            _, _, raw = req_fn(AIVIBE_MCP_URL, method="POST", body=call_body, headers=hdrs, timeout=timeout)
+            obj = parse_mcp_sse_json(raw.decode("utf-8", "replace"))
+            res = obj.get("result") or {}
+            content = res.get("content") or []
+            txt = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict)).strip()
+            if res.get("isError"):
+                code = 429 if ("rate" in txt.lower() or "limit" in txt.lower()) else 503
+                raise SearchError(txt[:180] or "AI-Vibe MCP error", code=code)
+            return json.loads(txt) if txt.startswith("{") else {"raw_text": txt}
+        except SearchError as e:
+            if attempt == 0 and e.code in (400, 404) and ("session" in str(e).lower() or e.code == 400):
+                _reset_aivibe_session()
+                continue
+            raise
+    raise SearchError("AI-Vibe MCP session handshake failed", code=503)
+
+
+def search_aivibe_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    """Public hosted multi-engine keyless MCP web search (`search.ai-vibe.org`)."""
+    data = call_aivibe_mcp(
+        "search",
+        {"query": query[:400], "max_results": max(1, min(limit, 15)), "format": "json"},
+        req_fn=req_fn,
+        timeout=timeout,
+    )
+    rows = data.get("results") or [] if isinstance(data, dict) else []
+    return [
+        _make_item(
+            "aivibe_free",
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or r.get("content") or "",
+            r.get("published") or r.get("published_at") or r.get("date") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def treg_call_free(
+    endpoint_id: str,
+    payload: dict[str, Any],
+    *,
+    api_key: str | None = None,
+    req_fn=http_request,
+    timeout: float = 16.0,
+) -> dict[str, Any]:
+    """Call a Treg `:free` endpoint via X-Treg-Token (enforces `:free` suffix so user balance is never billed)."""
+    key = (api_key if api_key is not None else get_secret("TREG_API_KEY")).strip()
+    if not key:
+        raise SearchError("TREG_API_KEY not configured.", code=401)
+    eid = endpoint_id.strip()
+    if not eid.endswith(":free"):
+        eid = f"{eid}:free"
+    _, _, raw = req_fn(
+        f"{TREG_CALL_BASE}/{eid}",
+        method="POST",
+        body=json.dumps(payload).encode("utf-8"),
+        headers={
+            "X-Treg-Token": key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-x-search/1.6 (+https://github.com/whiteboxlab/open-x-search)",
+        },
+        timeout=timeout,
+        secrets=(key,),
+    )
+    data = json.loads(raw.decode("utf-8", "replace"))
+    return data if isinstance(data, dict) else {"results": data if isinstance(data, list) else []}
+
+
+def _extract_treg_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    for key in ("posts", "tweets", "results", "organic_results", "organic", "items"):
+        val = data.get(key)
+        if isinstance(val, list):
+            return [r for r in val if isinstance(r, dict)]
+    inner = data.get("data")
+    if isinstance(inner, list):
+        return [r for r in inner if isinstance(r, dict)]
+    if isinstance(inner, dict):
+        return _extract_treg_rows(inner)
+    return []
+
+
+def search_treg_x_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 16.0) -> list[SearchItem]:
+    """Treg `treg.x.search.posts:free` ($0/call within 10k/mo free no-card tier)."""
+    clean_q = re.sub(r"\bsite:(?:x|twitter)\.com\b", "", query or "", flags=re.I)
+    clean_q = re.sub(r"\s+", " ", clean_q).strip() or (query or "").strip()
+    data = treg_call_free("treg.x.search.posts:free", {"q": clean_q[:300]}, req_fn=req_fn, timeout=timeout)
+    out: list[SearchItem] = []
+    for r in _extract_treg_rows(data)[:limit]:
+        url = str(r.get("url") or r.get("link") or "").strip()
+        author_obj = r.get("author") if isinstance(r.get("author"), dict) else {}
+        handle = sanitize_text(author_obj.get("userName") or author_obj.get("screen_name") or author_obj.get("handle") or r.get("username") or r.get("handle") or "")
+        tid = str(r.get("id") or r.get("tweet_id") or r.get("id_str") or "").strip()
+        if not url and tid:
+            url = f"https://x.com/{handle or 'i'}/status/{tid}"
+        if not url or _is_noise_url(url):
+            continue
+        text = sanitize_text(r.get("text") or r.get("full_text") or r.get("snippet") or r.get("description") or "")
+        title = sanitize_text(r.get("title") or (f"@{handle}: {text[:80]}" if handle else text[:80]))
+        item = _make_item(
+            "treg_free",
+            title,
+            url,
+            text,
+            str(r.get("created_at") or r.get("createdAt") or r.get("postedAt") or r.get("date") or ""),
+        )
+        if handle and not item.author:
+            item.author = handle
+        for dst, src_keys in (
+            ("likes", ("likes", "likeCount", "favorite_count")),
+            ("retweets", ("retweets", "retweetCount", "reposts")),
+            ("replies", ("replies", "replyCount", "comments")),
+            ("views", ("views", "viewCount")),
+        ):
+            for sk in src_keys:
+                if r.get(sk) is not None:
+                    setattr(item, dst, r.get(sk))
+                    break
+        out.append(item)
+    return out
+
+
+def search_treg_google_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 16.0) -> list[SearchItem]:
+    """Treg `treg.google.serp.organic:free` ($0/call within 10k/mo free no-card tier)."""
+    data = treg_call_free("treg.google.serp.organic:free", {"q": (query or "").strip()[:400]}, req_fn=req_fn, timeout=timeout)
+    out: list[SearchItem] = []
+    for r in _extract_treg_rows(data)[:limit]:
+        u = str(r.get("url") or r.get("link") or "").strip()
+        if not u or _is_noise_url(u):
+            continue
+        out.append(
+            _make_item(
+                "treg_free",
+                r.get("title") or "",
+                u,
+                r.get("snippet") or r.get("description") or "",
+                r.get("date") or r.get("published_at") or "",
+            )
+        )
+    return out
 
 
 def search_freeserp(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:

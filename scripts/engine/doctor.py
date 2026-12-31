@@ -12,6 +12,7 @@ from .health import HealthStore
 from .http_client import http_request
 from .models import SearchError
 from .providers_read import (
+    _read_aivibe_fetch,
     _read_context_scrape,
     _read_defuddle,
     _read_direct_html,
@@ -54,6 +55,7 @@ from .providers_social import (
 from .providers_web import (
     search_agentsearch_free,
     search_agentsearch_news,
+    search_aivibe_free,
     search_ateve_key,
     search_bing_rss,
     search_context_free,
@@ -78,6 +80,7 @@ from .providers_web import (
     search_tavily_key,
     search_tavily_keyless,
     search_tinyfish_key,
+    search_treg_google_free,
     search_you_free,
 )
 from .providers_x import (
@@ -128,6 +131,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "exa_free": lambda: search_exa_free("AI agent", limit=3, req_fn=req_fn),
             "firecrawl_keyless": lambda: search_firecrawl_keyless("AI agent", limit=3, req_fn=req_fn),
             "epochal_free": lambda: search_epochal_free("AI agent", limit=3, req_fn=req_fn),
+            "aivibe_free": lambda: search_aivibe_free("AI agent", limit=3, req_fn=req_fn),
             "agentsearch_free": lambda: search_agentsearch_free("AI agent", limit=3, req_fn=req_fn),
             "scaff_free": lambda: search_scaff_free("AI agent", limit=3, req_fn=req_fn),
             "freeserp": lambda: search_freeserp("AI agent", limit=3, req_fn=req_fn),
@@ -145,6 +149,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "firecrawl_scrape": lambda: _read_firecrawl_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "defuddle": lambda: _read_defuddle(PROBE_WEB_URL, req_fn=req_fn),
             "you_extract": lambda: _read_you_extract(PROBE_WEB_URL, req_fn=req_fn),
+            "aivibe_fetch": lambda: _read_aivibe_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "epochal_fetch": lambda: _read_epochal_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "exa_fetch": lambda: _read_exa_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "jina_free": lambda: _read_jina(PROBE_WEB_URL, api_key="", req_fn=req_fn),
@@ -196,6 +201,8 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             probes["keenable_key"] = lambda: search_keenable_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("ATEVE_API_KEY"):
             probes["ateve"] = lambda: search_ateve_key("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("TREG_API_KEY"):
+            probes["treg_free"] = lambda: search_treg_google_free("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TINYFISH_API_KEY"):
             probes["tinyfish"] = lambda: search_tinyfish_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("CONTEXT_DEV_API_KEY"):
@@ -283,7 +290,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
     configured_tier1 = [r for r in active_tier1 if r["configured"]]
     missing_top_recs = [
         r for r in active_tier1
-        if not r["configured"] and r["id"] in ("keenable_key", "ateve", "monid_x_free", "tinyfish", "context_dev", "serper", "tavily", "exa", "firecrawl")
+        if not r["configured"] and r["id"] in ("keenable_key", "ateve", "treg_free", "monid_x_free", "tinyfish", "context_dev", "serper", "tavily", "exa", "firecrawl")
     ]
 
     return {

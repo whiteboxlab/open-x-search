@@ -45,6 +45,7 @@ from .providers_social import (
 from .providers_web import (
     search_agentsearch_free,
     search_agentsearch_news,
+    search_aivibe_free,
     search_ateve_key,
     search_bing_rss,
     search_context_free,
@@ -70,6 +71,8 @@ from .providers_web import (
     search_tavily_key,
     search_tavily_keyless,
     search_tinyfish_key,
+    search_treg_google_free,
+    search_treg_x_free,
     search_you_free,
 )
 from .providers_x import (
@@ -279,6 +282,7 @@ class SearchOrchestrator:
         tasks["ddg_lite"] = lambda: search_ddg_lite(q_web, limit=limit, req_fn=self.req_fn)
         if not x_mode:
             tasks["epochal_free"] = lambda: search_epochal_free(q_web, limit=limit, req_fn=self.req_fn)
+            tasks["aivibe_free"] = lambda: search_aivibe_free(q_web, limit=limit, req_fn=self.req_fn)
             tasks["freeserp"] = lambda: search_freeserp(q_web, limit=limit, req_fn=self.req_fn)
 
         if get_secret("SEARXNG_URL"):
@@ -310,6 +314,11 @@ class SearchOrchestrator:
                     freshness=freshness,
                     req_fn=self.req_fn,
                 )
+            if get_secret("TREG_API_KEY"):
+                if x_mode:
+                    tasks["treg_free"] = lambda: search_treg_x_free(query, limit=limit, req_fn=self.req_fn)
+                else:
+                    tasks["treg_free"] = lambda: search_treg_google_free(q_dated, limit=limit, req_fn=self.req_fn)
             if get_secret("TINYFISH_API_KEY"):
                 tasks["tinyfish"] = lambda: search_tinyfish_key(
                     query,

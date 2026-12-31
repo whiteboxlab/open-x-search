@@ -261,11 +261,16 @@ class HealthStore:
             prev = providers.get(provider_id) or {}
             fails = int(prev.get("consecutive_failures", 0)) + 1
 
-            is_discontinued = code == 410 or "discontinued" in (error or "").lower()
-            is_rate_limit = code == 429 or "rate limit" in (error or "").lower() or "bot challenge" in (error or "").lower()
+            low_err = (error or "").lower()
+            is_discontinued = code == 410 or "discontinued" in low_err
+            is_non_resetting_cap = "do not reset" in low_err or "does not reset" in low_err
+            is_rate_limit = code == 429 or "rate limit" in low_err or "bot challenge" in low_err or is_non_resetting_cap
 
             if is_discontinued:
                 # Permanently discontinued service (HTTP 410): 24h cooldown so it never wastes latency
+                cooldown = 86400.0
+            elif is_non_resetting_cap:
+                # Non-resetting lifetime IP cap (e.g. 5 free calls/IP total): 24h cooldown without deleting channel
                 cooldown = 86400.0
             elif retry_after is not None and retry_after > 0:
                 cooldown = min(max(retry_after, 30.0), 1800.0)

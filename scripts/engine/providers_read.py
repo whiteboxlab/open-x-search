@@ -32,7 +32,9 @@ from .providers_web import (
     PARALLEL_MCP_URL,
     TINYFISH_FETCH_URL,
     YOU_MCP_URL,
+    call_aivibe_mcp,
     monid_run,
+    treg_call_free,
 )
 from .providers_x import read_x_post
 
@@ -326,6 +328,37 @@ def _read_ateve_key(url: str, *, api_key: str = "", req_fn=http_request, timeout
         raise SearchError("Ateve fetch returned too little content", code=502)
     title = sanitize_text(data.get("title") or "").strip() or url
     return ReadDocument(url=url, title=title, content=body, source="ateve", kind="web")
+
+
+def _read_aivibe_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Public hosted MCP page reader (`search.ai-vibe.org` fetch tool, JSON mode)."""
+    data = call_aivibe_mcp("fetch", {"url": url, "format": "json"}, req_fn=req_fn, timeout=timeout)
+    body = sanitize_text(data.get("content") or data.get("markdown") or data.get("raw_text") or "").strip() if isinstance(data, dict) else ""
+    if len(body) < 40:
+        raise SearchError("AI-Vibe fetch returned too little content", code=502)
+    title = sanitize_text(data.get("title") or "").strip() if isinstance(data, dict) else ""
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(url=url, title=title or url, content=body, source="aivibe_fetch", kind="web")
+
+
+def _read_treg_extract_free(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 18.0) -> ReadDocument:
+    """Treg `treg.web.extract:free` ($0/call Markdown page extractor, enforces `:free`)."""
+    data = treg_call_free("treg.web.extract:free", {"url": url}, api_key=api_key or None, req_fn=req_fn, timeout=timeout)
+    inner = data.get("data") if isinstance(data.get("data"), dict) else data
+    body = sanitize_text(
+        inner.get("markdown") or inner.get("content") or inner.get("text") or data.get("markdown") or data.get("content") or ""
+    ).strip()
+    if len(body) < 40:
+        raise SearchError("Treg extract returned too little content", code=502)
+    title = sanitize_text(inner.get("title") or data.get("title") or "").strip()
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(url=url, title=title or url, content=body, source="treg_free", kind="web")
 
 
 def _read_tinyfish_key(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 20.0) -> ReadDocument:
@@ -705,6 +738,7 @@ def read_any_url(
         "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
         "defuddle": lambda: _read_defuddle(target_url, req_fn=req_fn),
         "you_extract": lambda: _read_you_extract(target_url, req_fn=req_fn),
+        "aivibe_fetch": lambda: _read_aivibe_fetch(target_url, req_fn=req_fn),
         "epochal_fetch": lambda: _read_epochal_fetch(target_url, req_fn=req_fn),
         "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
         "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
@@ -716,6 +750,9 @@ def read_any_url(
     ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())
     for pid in ordered_free:
         cascade.append((pid, free_readers[pid]))
+    treg_key = get_secret("TREG_API_KEY")
+    if treg_key:
+        cascade.append(("treg_free", lambda: _read_treg_extract_free(target_url, api_key=treg_key, req_fn=req_fn)))
     tinyfish_key = get_secret("TINYFISH_API_KEY")
     if tinyfish_key:
         cascade.append(("tinyfish", lambda: _read_tinyfish_key(target_url, api_key=tinyfish_key, req_fn=req_fn)))
