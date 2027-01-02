@@ -9,6 +9,7 @@ on:
       - "LICENSE"
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
@@ -24,8 +25,6 @@ jobs:
           - os: ubuntu-latest
             python-version: "3.13"
           - os: windows-latest
-            python-version: "3.12"
-          - os: macos-latest
             python-version: "3.12"
 
     runs-on: ${{ matrix.os }}
@@ -72,3 +71,18 @@ jobs:
           if (-not (Test-Path "$tmp\SKILL.md")) { throw "Missing SKILL.md" }
           if (-not (Test-Path "$tmp\scripts\engine\orchestrator.py")) { throw "Missing engine" }
           if (-not (Test-Path "$tmp\references\free-keys-guide.en.md")) { throw "Missing en guide" }
+
+  macos-smoke:
+    if: github.event_name != 'push'
+    timeout-minutes: 10
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -q
+      - run: |
+          TMP_SKILL="$(mktemp -d)/open-x-search"
+          OPEN_X_SEARCH_SKILL_DIR="$TMP_SKILL" bash ./install.sh
+          test -f "$TMP_SKILL/SKILL.md"

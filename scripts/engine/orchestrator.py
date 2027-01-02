@@ -52,11 +52,14 @@ from .providers_web import (
     search_context_key,
     search_ddg_lite,
     search_epochal_free,
+    search_epochal_key,
     search_exa_free,
     search_exa_key,
     search_firecrawl_key,
     search_firecrawl_keyless,
     search_freeserp,
+    search_gainflow_free,
+    search_gainflow_key,
     search_jina_key,
     search_keenable,
     search_keenable_key,
@@ -281,6 +284,7 @@ class SearchOrchestrator:
         tasks["tavily_keyless"] = lambda: search_tavily_keyless(q_web, limit=limit, req_fn=self.req_fn)
         tasks["ddg_lite"] = lambda: search_ddg_lite(q_web, limit=limit, req_fn=self.req_fn)
         if not x_mode:
+            tasks["gainflow_free"] = lambda: search_gainflow_free(q_web, limit=limit, req_fn=self.req_fn)
             tasks["epochal_free"] = lambda: search_epochal_free(q_web, limit=limit, req_fn=self.req_fn)
             tasks["aivibe_free"] = lambda: search_aivibe_free(q_web, limit=limit, req_fn=self.req_fn)
             tasks["freeserp"] = lambda: search_freeserp(q_web, limit=limit, req_fn=self.req_fn)
@@ -330,6 +334,12 @@ class SearchOrchestrator:
             if get_secret("CONTEXT_DEV_API_KEY"):
                 tasks["context_dev"] = lambda: search_context_key(q_dated, limit=limit, req_fn=self.req_fn)
                 tasks.pop("context_free", None)
+            if get_secret("EPOCHAL_API_KEY") and not x_mode:
+                tasks["epochal_key"] = lambda: search_epochal_key(q_web, limit=limit, req_fn=self.req_fn)
+                tasks.pop("epochal_free", None)
+            if get_secret("GAINFLOW_API_KEY") and not x_mode:
+                tasks["gainflow_key"] = lambda: search_gainflow_key(q_web, limit=limit, req_fn=self.req_fn)
+                tasks.pop("gainflow_free", None)
             if get_secret("SERPER_API_KEY"):
                 tasks["serper"] = lambda: search_serper_key(q_dated, limit=limit, req_fn=self.req_fn)
             if get_secret("TAVILY_API_KEY"):

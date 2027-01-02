@@ -18,6 +18,8 @@ MANAGED_KEYS: tuple[str, ...] = (
     "ATEVE_API_KEY",
     "TINYFISH_API_KEY",
     "CONTEXT_DEV_API_KEY",
+    "EPOCHAL_API_KEY",
+    "GAINFLOW_API_KEY",
     "EXA_API_KEY",
     "TAVILY_API_KEY",
     "SERPER_API_KEY",

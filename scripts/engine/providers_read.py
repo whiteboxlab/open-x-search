@@ -27,6 +27,7 @@ from .providers_web import (
     EPOCHAL_FETCH_URL,
     EXA_MCP_URL,
     FIRECRAWL_MCP_URL,
+    GAINFLOW_SCRAPE_URL,
     KEENABLE_FETCH_URL,
     KEENABLE_PUBLIC_FETCH_URL,
     PARALLEL_MCP_URL,
@@ -234,20 +235,21 @@ def _read_context_scrape(url: str, *, api_key: str = "", req_fn=http_request, ti
     )
 
 
-def _read_epochal_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
-    """Epochal keyless REST fetch (`x-api-key: keyless`) with structured title/author/date metadata."""
+def _read_epochal_fetch(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Epochal REST fetch (`x-api-key: keyless` or optional EPOCHAL_API_KEY) with structured metadata."""
     payload = json.dumps({"url": url}).encode("utf-8")
     _, _, raw = req_fn(
         EPOCHAL_FETCH_URL,
         method="POST",
         body=payload,
         headers={
-            "x-api-key": "keyless",
+            "x-api-key": api_key or "keyless",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+            "User-Agent": "open-x-search/1.7 (+https://github.com/whiteboxlab/open-x-search)",
         },
         timeout=timeout,
+        secrets=(api_key,) if api_key else (),
     )
     data = json.loads(raw.decode("utf-8", "replace"))
     if not isinstance(data, dict) or data.get("status") == "error":
@@ -260,10 +262,42 @@ def _read_epochal_fetch(url: str, *, req_fn=http_request, timeout: float = 15.0)
         url=url,
         title=title,
         content=body,
-        source="epochal_fetch",
+        source="epochal_key" if api_key else "epochal_fetch",
         kind="web",
         author=sanitize_text(data.get("author") or ""),
         created_at=str(data.get("published_at") or ""),
+    )
+
+
+def _read_gainflow_scrape(url: str, *, api_key: str = "", req_fn=http_request, timeout: float = 15.0) -> ReadDocument:
+    """Gainflow REST Markdown scraper (daily-resetting keyless trial or optional GAINFLOW_API_KEY)."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "open-x-search/1.7 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+        secrets = (api_key,)
+    payload = json.dumps({"url": url, "formats": ["markdown"]}).encode("utf-8")
+    _, _, raw = req_fn(GAINFLOW_SCRAPE_URL, method="POST", body=payload, headers=headers, timeout=timeout, secrets=secrets)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    inner = data.get("data") if isinstance(data.get("data"), dict) else data
+    body = sanitize_text(inner.get("markdown") or inner.get("content") or "").strip() if isinstance(inner, dict) else ""
+    if len(body) < 40:
+        raise SearchError("Gainflow scrape returned too little content", code=502)
+    title = sanitize_text(inner.get("title") or "").strip() if isinstance(inner, dict) else ""
+    if not title:
+        hm = re.search(r"^#\s+(.+)$", body, re.M)
+        if hm:
+            title = hm.group(1).strip()
+    return ReadDocument(
+        url=url,
+        title=title or url,
+        content=body,
+        source="gainflow_key" if api_key else "gainflow_scrape",
+        kind="web",
     )
 
 
@@ -720,6 +754,8 @@ def read_any_url(
     keenable_key = get_secret("KEENABLE_API_KEY")
     context_key = get_secret("CONTEXT_DEV_API_KEY")
     ateve_key = get_secret("ATEVE_API_KEY")
+    epochal_key = get_secret("EPOCHAL_API_KEY")
+    gainflow_key = get_secret("GAINFLOW_API_KEY")
     cascade: list[tuple[str, Any]] = []
     if keenable_key:
         cascade.append(("keenable_key", lambda: _read_keenable_fetch(target_url, api_key=keenable_key, req_fn=req_fn)))
@@ -729,17 +765,22 @@ def read_any_url(
         cascade.append(("context_dev", lambda: _read_context_scrape(target_url, api_key=context_key, req_fn=req_fn)))
     if ateve_key:
         cascade.append(("ateve", lambda: _read_ateve_key(target_url, api_key=ateve_key, req_fn=req_fn)))
+    if epochal_key:
+        cascade.append(("epochal_key", lambda: _read_epochal_fetch(target_url, api_key=epochal_key, req_fn=req_fn)))
+    if gainflow_key:
+        cascade.append(("gainflow_key", lambda: _read_gainflow_scrape(target_url, api_key=gainflow_key, req_fn=req_fn)))
 
     free_readers = {
         "parallel_fetch": lambda: _read_parallel_fetch(target_url, req_fn=req_fn),
         "keenable_fetch": lambda: _read_keenable_fetch(target_url, api_key="", req_fn=req_fn),
         "context_scrape": lambda: _read_context_scrape(target_url, api_key="", req_fn=req_fn),
+        "gainflow_scrape": lambda: _read_gainflow_scrape(target_url, api_key="", req_fn=req_fn),
         "markdown_new": lambda: _read_markdown_new(target_url, req_fn=req_fn),
         "firecrawl_scrape": lambda: _read_firecrawl_scrape(target_url, req_fn=req_fn),
         "defuddle": lambda: _read_defuddle(target_url, req_fn=req_fn),
         "you_extract": lambda: _read_you_extract(target_url, req_fn=req_fn),
         "aivibe_fetch": lambda: _read_aivibe_fetch(target_url, req_fn=req_fn),
-        "epochal_fetch": lambda: _read_epochal_fetch(target_url, req_fn=req_fn),
+        "epochal_fetch": lambda: _read_epochal_fetch(target_url, api_key="", req_fn=req_fn),
         "exa_fetch": lambda: _read_exa_fetch(target_url, req_fn=req_fn),
         "jina_free": lambda: _read_jina(target_url, api_key="", req_fn=req_fn),
     }
@@ -747,6 +788,10 @@ def read_any_url(
         free_readers.pop("keenable_fetch", None)
     if context_key:
         free_readers.pop("context_scrape", None)
+    if epochal_key:
+        free_readers.pop("epochal_fetch", None)
+    if gainflow_key:
+        free_readers.pop("gainflow_scrape", None)
     ordered_free = health.rank_providers(free_readers.keys(), WEIGHT_MAP) if health else list(free_readers.keys())
     for pid in ordered_free:
         cascade.append((pid, free_readers[pid]))

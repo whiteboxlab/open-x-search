@@ -19,6 +19,7 @@ from .providers_read import (
     _read_epochal_fetch,
     _read_exa_fetch,
     _read_firecrawl_scrape,
+    _read_gainflow_scrape,
     _read_jina,
     _read_keenable_fetch,
     _read_markdown_new,
@@ -62,11 +63,14 @@ from .providers_web import (
     search_context_key,
     search_ddg_lite,
     search_epochal_free,
+    search_epochal_key,
     search_exa_free,
     search_exa_key,
     search_firecrawl_key,
     search_firecrawl_keyless,
     search_freeserp,
+    search_gainflow_free,
+    search_gainflow_key,
     search_jina_key,
     search_keenable,
     search_keenable_key,
@@ -130,6 +134,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "keenable": lambda: search_keenable("AI agent", limit=3, req_fn=req_fn),
             "exa_free": lambda: search_exa_free("AI agent", limit=3, req_fn=req_fn),
             "firecrawl_keyless": lambda: search_firecrawl_keyless("AI agent", limit=3, req_fn=req_fn),
+            "gainflow_free": lambda: search_gainflow_free("AI agent", limit=3, req_fn=req_fn),
             "epochal_free": lambda: search_epochal_free("AI agent", limit=3, req_fn=req_fn),
             "aivibe_free": lambda: search_aivibe_free("AI agent", limit=3, req_fn=req_fn),
             "agentsearch_free": lambda: search_agentsearch_free("AI agent", limit=3, req_fn=req_fn),
@@ -145,6 +150,7 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             "parallel_fetch": lambda: _read_parallel_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "keenable_fetch": lambda: _read_keenable_fetch(PROBE_WEB_URL, req_fn=req_fn),
             "context_scrape": lambda: _read_context_scrape(PROBE_WEB_URL, req_fn=req_fn),
+            "gainflow_scrape": lambda: _read_gainflow_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "markdown_new": lambda: _read_markdown_new(PROBE_WEB_URL, req_fn=req_fn),
             "firecrawl_scrape": lambda: _read_firecrawl_scrape(PROBE_WEB_URL, req_fn=req_fn),
             "defuddle": lambda: _read_defuddle(PROBE_WEB_URL, req_fn=req_fn),
@@ -207,6 +213,10 @@ def build_doctor_report(*, health: HealthStore | None = None, live: bool = False
             probes["tinyfish"] = lambda: search_tinyfish_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("CONTEXT_DEV_API_KEY"):
             probes["context_dev"] = lambda: search_context_key("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("EPOCHAL_API_KEY"):
+            probes["epochal_key"] = lambda: search_epochal_key("AI agent", limit=2, req_fn=req_fn)
+        if get_secret("GAINFLOW_API_KEY"):
+            probes["gainflow_key"] = lambda: search_gainflow_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("TAVILY_API_KEY"):
             probes["tavily"] = lambda: search_tavily_key("AI agent", limit=2, req_fn=req_fn)
         if get_secret("EXA_API_KEY"):

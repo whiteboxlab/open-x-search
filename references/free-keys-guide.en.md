@@ -1,6 +1,6 @@
 # Optional Free API Keys Guide (No Credit Card Required)
 
-Out of the box, **55 zero-key free channels** work immediately after installation. You can stay 100% zero-key free forever, or optionally claim any of the free no-credit-card quotas below for higher Google SERP precision, headless webpage rendering, or dedicated monthly limits.
+Out of the box, **57 zero-key free channels** work immediately after installation. You can stay 100% zero-key free forever, or optionally claim any of the free no-credit-card quotas below for higher Google SERP precision, headless webpage rendering, or dedicated monthly limits.
 
 Every active service listed here offers a free tier with **no credit card required**.
 
@@ -19,10 +19,12 @@ Every active service listed here offers a free tier with **no credit card requir
 | **7** | **Context.dev** | `CONTEXT_DEV_API_KEY` | **1,000 free credits** (up to **10,000** search results or 1,000 scrapes) | Dedicated quota for high-recall EN/CN `site:x.com` search and sub-second Markdown scraping | `https://www.context.dev/dashboard/api-keys` |
 | **8** | **Tavily** | `TAVILY_API_KEY` | **1,000 searches/month recurring** | Clean LLM-ready English and Chinese search results without anonymous 429s | `https://app.tavily.com/` |
 | **9** | **Exa** | `EXA_API_KEY` | **$10/month recurring** (~2,500 searches/month) | Neural semantic search and highlights without shared-IP limits | `https://dashboard.exa.ai/api-keys` |
-| **10** | **Firecrawl** | `FIRECRAWL_API_KEY` | **1,000 credits/month** (~500 searches/scrapes) | Search plus Markdown scraping for stricter sites | `https://www.firecrawl.dev/app/api-keys` |
-| **11** | **Jina AI** | `JINA_API_KEY` | **10M free tokens** (~1,000 searches/reads) | Authenticated `r.jina.ai` webpage reader and `s.jina.ai` search | `https://jina.ai/api-dashboard/key-manager` |
-| **12** | **Linkup** | `LINKUP_API_KEY` | **4,000 free queries** (starter grant) | Cited web research results | `https://app.linkup.so/` |
-| **13** | **LangSearch** | `LANGSEARCH_API_KEY` | **Daily resetting** free AI web search allowance | Agent-oriented web & X search with clean summaries | `https://langsearch.com/` |
+| **10** | **Epochal** | `EPOCHAL_API_KEY` | **$10/month recurring** (personal account, no card) | Dedicated limits for EN/CN Markdown web search and live page fetch | `https://console.epochal.com/` |
+| **11** | **Gainflow** | `GAINFLOW_API_KEY` | **1,000 credits/month recurring** | Dedicated monthly limits for sub-second EN/CN search and Markdown scraping | `https://gainflow.ai/` |
+| **12** | **Firecrawl** | `FIRECRAWL_API_KEY` | **1,000 credits/month** (~500 searches/scrapes) | Search plus Markdown scraping for stricter sites | `https://www.firecrawl.dev/app/api-keys` |
+| **13** | **Jina AI** | `JINA_API_KEY` | **10M free tokens** (~1,000 searches/reads) | Authenticated `r.jina.ai` webpage reader and `s.jina.ai` search | `https://jina.ai/api-dashboard/key-manager` |
+| **14** | **Linkup** | `LINKUP_API_KEY` | **4,000 free queries** (starter grant) | Cited web research results | `https://app.linkup.so/` |
+| **15** | **LangSearch** | `LANGSEARCH_API_KEY` | **Daily resetting** free AI web search allowance | Agent-oriented web & X search with clean summaries | `https://langsearch.com/` |
 
 > **Self-hosted option**: Point `SEARXNG_URL` to your own SearXNG instance (`https://your-searxng.example.com`) for unlimited private metasearch.
 >

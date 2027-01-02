@@ -44,6 +44,8 @@ CONTEXT_SEARCH_URL = "https://api.context.dev/v1/search"
 CONTEXT_SCRAPE_URL = "https://api.context.dev/v1/web/scrape"
 EPOCHAL_SEARCH_URL = "https://api.epochal.com/v1/search"
 EPOCHAL_FETCH_URL = "https://api.epochal.com/v1/fetch"
+GAINFLOW_SEARCH_URL = "https://api.gainflow.ai/v1/search"
+GAINFLOW_SCRAPE_URL = "https://api.gainflow.ai/v1/scrape"
 SCAFF_SEARCH_URL = "https://search.scaff.dev/api/search"
 AGENTSEARCH_MCP_URL = "https://relay.agentsearchhq.com/mcp"
 AIVIBE_MCP_URL = "https://search.ai-vibe.org/gradio_api/mcp/"
@@ -537,26 +539,35 @@ def search_context_key(query: str, *, limit: int = 10, req_fn=http_request, time
     return search_context_free(query, limit=limit, api_key=key, req_fn=req_fn, timeout=timeout)
 
 
-def search_epochal_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
-    """Epochal keyless live web search REST API (`x-api-key: keyless`)."""
+def search_epochal_free(
+    query: str,
+    *,
+    limit: int = 10,
+    api_key: str = "",
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> list[SearchItem]:
+    """Epochal live web search REST API (`x-api-key: keyless` or optional EPOCHAL_API_KEY)."""
+    source = "epochal_key" if api_key else "epochal_free"
     body = json.dumps({"query": query[:400], "num_results": max(1, min(limit, 10))}).encode("utf-8")
     _, _, raw = req_fn(
         EPOCHAL_SEARCH_URL,
         method="POST",
         body=body,
         headers={
-            "x-api-key": "keyless",
+            "x-api-key": api_key or "keyless",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "open-x-search/1.3 (+https://github.com/whiteboxlab/open-x-search)",
+            "User-Agent": "open-x-search/1.7 (+https://github.com/whiteboxlab/open-x-search)",
         },
         timeout=timeout,
+        secrets=(api_key,) if api_key else (),
     )
     data = json.loads(raw.decode("utf-8", "replace"))
     rows = data.get("results") or [] if isinstance(data, dict) else []
     return [
         _make_item(
-            "epochal_free",
+            source,
             r.get("title") or "",
             r.get("url") or "",
             r.get("snippet") or r.get("description") or "",
@@ -565,6 +576,57 @@ def search_epochal_free(query: str, *, limit: int = 10, req_fn=http_request, tim
         for r in rows[:limit]
         if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
     ]
+
+
+def search_epochal_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    key = get_secret("EPOCHAL_API_KEY")
+    if not key:
+        raise SearchError("EPOCHAL_API_KEY not configured.", code=401)
+    return search_epochal_free(query, limit=limit, api_key=key, req_fn=req_fn, timeout=timeout)
+
+
+def search_gainflow_free(
+    query: str,
+    *,
+    limit: int = 10,
+    api_key: str = "",
+    req_fn=http_request,
+    timeout: float = 14.0,
+) -> list[SearchItem]:
+    """Gainflow REST web search (daily-resetting keyless trial or optional GAINFLOW_API_KEY)."""
+    source = "gainflow_key" if api_key else "gainflow_free"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "open-x-search/1.7 (+https://github.com/whiteboxlab/open-x-search)",
+    }
+    secrets: tuple[str, ...] = ()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+        secrets = (api_key,)
+    body = json.dumps({"query": query[:400], "limit": max(1, min(limit, 10))}).encode("utf-8")
+    _, _, raw = req_fn(GAINFLOW_SEARCH_URL, method="POST", body=body, headers=headers, timeout=timeout, secrets=secrets)
+    data = json.loads(raw.decode("utf-8", "replace"))
+    inner = data.get("data") if isinstance(data.get("data"), dict) else data
+    rows = inner.get("results") or [] if isinstance(inner, dict) else []
+    return [
+        _make_item(
+            source,
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("snippet") or r.get("description") or "",
+            r.get("published_at") or r.get("date") or "",
+        )
+        for r in rows[:limit]
+        if isinstance(r, dict) and r.get("url") and not _is_noise_url(str(r.get("url")))
+    ]
+
+
+def search_gainflow_key(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:
+    key = get_secret("GAINFLOW_API_KEY")
+    if not key:
+        raise SearchError("GAINFLOW_API_KEY not configured.", code=401)
+    return search_gainflow_free(query, limit=limit, api_key=key, req_fn=req_fn, timeout=timeout)
 
 
 def search_scaff_free(query: str, *, limit: int = 10, req_fn=http_request, timeout: float = 14.0) -> list[SearchItem]:

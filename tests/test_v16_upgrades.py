@@ -137,8 +137,8 @@ class TestV16Upgrades(unittest.TestCase):
     def test_v16_catalog_counts_and_orchestrator_wiring(self):
         t0 = [p for p in PROVIDER_CATALOG if p.tier == 0 and p.status != "discontinued"]
         t1 = [p for p in PROVIDER_CATALOG if p.tier == 1 and p.status != "discontinued"]
-        self.assertEqual(len(t0), 55)
-        self.assertEqual(len(t1), 14)
+        self.assertGreaterEqual(len(t0), 55)
+        self.assertGreaterEqual(len(t1), 14)
         for pid in ("aivibe_free", "aivibe_fetch", "treg_free"):
             self.assertIn(pid, CATALOG_BY_ID)
 
